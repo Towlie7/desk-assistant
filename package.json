@@ -13,6 +13,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",
     "@pixiv/three-vrm": "~3.3.0",
+    "@pixiv/three-vrm-animation": "~3.3.7",
     "electron-updater": "^6.6.2",
     "three": "^0.170.0"
   },
@@ -28,16 +29,30 @@
       "preload.js",
       "updater.js",
       "renderer/**/*",
-      { "from": "node_modules/three/examples/jsm", "to": "node_modules/three/examples/jsm", "filter": ["**/*"] }
+      {
+        "from": "node_modules/three/examples/jsm",
+        "to": "node_modules/three/examples/jsm",
+        "filter": [
+          "**/*"
+        ]
+      }
     ],
-    "win": { "target": ["nsis"] },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
     "nsis": {
       "oneClick": true,
       "perMachine": false,
       "deleteAppDataOnUninstall": false
     },
     "publish": [
-      { "provider": "github", "owner": "Towlie7", "repo": "desk-assistant" }
+      {
+        "provider": "github",
+        "owner": "Towlie7",
+        "repo": "desk-assistant"
+      }
     ]
   }
 }

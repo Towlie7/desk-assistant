@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import * as VRMNS from '@pixiv/three-vrm';
 import { HAIR_TUNE, COAT_PAD, HIPS_HAND_PAD, SWING_BEAT, HAIR_PUSH, HAIR_PUSH_RANGE, HAND_PHYSICS,
   PACE_RANGE, PACE_HIP_SWING, PACE_STEP_RATE, LIVELINESS, DRINK_EVERY, DRINK_TUNE, CAN_LOOK, GRIP_CURL, MAX_FPS } from './tuning.js';
+import { ClipPlayer, clipName } from './clips.js';
 const { VRMLoaderPlugin, VRMUtils } = VRMNS;
 
 const $ = (id) => document.getElementById(id);
@@ -87,7 +88,7 @@ function addFallback() {
   pivot.add(g);
 }
 
-function setupModel(root, clips) {
+function setupModel(root, gltfClips) {
   if (vrm) VRMUtils.rotateVRM0(vrm); // VRM 0.x models face backwards by default
   const box = new THREE.Box3().setFromObject(root);
   const size = box.getSize(new THREE.Vector3());
@@ -100,7 +101,9 @@ function setupModel(root, clips) {
 
   if (vrm) {
     for (const b of VRMNS.VRMHumanBoneList) bones[b] = vrm.humanoid.getNormalizedBoneNode(b);   // looked up once, used every frame
-    relaxPose(); setupLegs(); setupGestures(); setupHandColliders(); setupHairPush(); setupProp(); if (vrm.lookAt) vrm.lookAt.target = gaze; }
+    relaxPose(); setupLegs(); setupGestures(); setupHandColliders(); setupHairPush(); setupProp(); if (vrm.lookAt) vrm.lookAt.target = gaze;
+    clips = new ClipPlayer(vrm);    refreshClips();
+  }
   root.traverse((o) => {
     if (!vrm && o.isBone && !headBone && /head/i.test(o.name) && !/end|top|tip/i.test(o.name)) {
       headBone = o;
@@ -109,9 +112,9 @@ function setupModel(root, clips) {
     if (!vrm && o.isMesh && o.morphTargetDictionary) morphMeshes.push(o);
   });
 
-  if (clips && clips.length) {
+  if (!vrm && gltfClips && gltfClips.length) {   // a plain .glb/.gltf model plays its own first animation
     mixer = new THREE.AnimationMixer(root);
-    mixer.clipAction(clips[0]).play();
+    mixer.clipAction(gltfClips[0]).play();
   }
 }
 
@@ -883,7 +886,11 @@ function drinkTimeline(k) {
 function pickArm(t) {
   const options = [['none', 0.25], ['hips', 0.2], ['back', 0.2], ['front', 0.16], ['hair', 0.12], ['armswing', 0.1], ['pace', 0.1]];
   if (propRoot && t - lastDrinkAt >= DRINK_EVERY) options.push(['drink', 0.15]);   // only now and then
+  const idleClips = clipList.filter((c) => c.idle);
+  refreshClips();                                                                 // picks up newly added clips for next time
+  if (clips && idleClips.length) options.push(['clip', 0.15]);                    // a clip from animations\idle
   const name = pickWeighted(options, armCh.name);
+  if (name === 'clip') { startClip(idleClips[Math.floor(Math.random() * idleClips.length)].url, false, false); return; }
   const dur = { none: [4, 8], hips: [7, 11], back: [8, 13], front: [7, 11], hair: [4.4, 4.4], armswing: [5, 8], pace: [1, 1], drink: [DRINK_LENGTH + 0.2, DRINK_LENGTH + 0.2] }[name];
   Object.assign(armCh, { name, t0: t, until: t + between(dur[0], dur[1]), side: Math.random() < 0.5 ? 'left' : 'right' });
   if (name === 'pace') startPace(t);
@@ -1072,7 +1079,7 @@ function updatePace(dt, t) {
 function runGestures(t) {
   if (!gestureData.ready) { armCh.name = 'none'; legCh.name = 'none'; return; }
   const auto = settings.idleGestures !== false && state === 'idle';
-  if (armCh.name === 'pace') { legCh.name = 'none'; legCh.manual = false; legCh.until = Math.max(legCh.until, t + 3); }
+  if (armCh.name === 'pace' || armCh.name === 'clip') { legCh.name = 'none'; legCh.manual = false; legCh.until = Math.max(legCh.until, t + 3); }
   for (const [ch, pick] of [[armCh, pickArm], [legCh, pickLeg]]) {
     if (ch.manual) {
       if (t > ch.until) { ch.manual = false; ch.name = 'none'; ch.until = t + 4; }
@@ -1101,6 +1108,31 @@ function playGesture(name) {
   }
 }
 window.api.on('ui:gesture', playGesture);
+
+// Animation clips (.vrma, see clips.js). A clip takes the arm channel, so no gesture starts while it plays.
+let clips = null;        // the clip player, once her model has loaded
+let clipList = [];       // [{ name, url, idle }] from her animations folder
+async function refreshClips() {
+  try { clipList = await window.api.listClips(); } catch { clipList = []; }
+}
+async function startClip(url, loop, manual) {
+  if (!clips) { console.warn('[clips] clips need a VRM model'); return; }
+  const t = clock.elapsedTime;
+  Object.assign(armCh, { name: 'clip', t0: t, manual, until: Infinity, side: 'left' });   // held until it has loaded
+  try {
+    const length = await clips.play(url, { loop });
+    if (armCh.name === 'clip') armCh.until = loop ? Infinity : clock.elapsedTime + length;
+    console.log('[clips] playing', clipName(url), loop ? '(looping)' : `(${length.toFixed(1)} s)`);
+  } catch (err) {
+    console.error('[clips] could not play', clipName(url) + ':', err.message || err);
+    if (armCh.name === 'clip') Object.assign(armCh, { name: 'none', manual: false, until: clock.elapsedTime + 2 });
+  }
+}
+window.api.on('ui:clip', (msg) => {
+  if (msg && msg.url) { startClip(msg.url, !!msg.loop, true); return; }
+  if (clips) clips.stop();
+  if (armCh.name === 'clip') Object.assign(armCh, { name: 'none', manual: false, until: clock.elapsedTime + 3 });
+});
 
 function armTarget(side, t) {
   if (!gestureData.ready) return { ...NEUTRAL, elbow: 0 };
@@ -1388,6 +1420,10 @@ function frame(now = 0) {
       em.setValue('ou', syll * 0.15 * vowel(36));
       em.setValue('happy', Math.max(0.25 * mouthAmp, 0.35 * swingAmp, 0.15 * paceW, 0.5 * drinkSmile) + 0.06 * Math.max(0, wobble(t * 0.1, 51)));
       em.setValue('relaxed', 0.12 + 0.08 * wobble(t * 0.15, 50));   // a faint, slowly drifting expression
+    }
+    if (clips) {
+      if (armCh.name !== 'clip' && clips.target > 0) clips.stop();   // a gesture or reply took over: blend back out
+      clips.update(dt);
     }
     pushHair(dt);
     vrm.update(dt);

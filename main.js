@@ -502,11 +502,51 @@ function findInModels(sub, pick) {
 ipcMain.handle('model:find', () => findInModels('', pickModelFile));
 ipcMain.handle('prop:find', () => findInModels('props', pickPropFile));
 
+// Animation clips (.vrma) in the "animations" folder; the ones in "animations/idle" also play now and
+// then on their own. A clip in your models folder wins over one with the same name in the project's.
+function listClips() {
+  const found = new Map();
+  const roots = [
+    { dir: userModelsDir(), url: 'app://local/usermodels/' },
+    { dir: path.join(__dirname, 'models'), url: 'app://local/models/' }
+  ];
+  for (const root of roots) {
+    for (const sub of ['animations', 'animations/idle']) {
+      let files = [];
+      try { files = fs.readdirSync(path.join(root.dir, sub)); } catch { continue; }
+      for (const f of files.filter((x) => /\.vrma$/i.test(x)).sort()) {
+        const name = f.replace(/\.vrma$/i, '');
+        if (found.has(name)) continue;
+        found.set(name, { name, url: root.url + sub + '/' + encodeURIComponent(f), idle: sub.endsWith('idle') });
+      }
+    }
+  }
+  return [...found.values()];
+}
+ipcMain.handle('clips:list', () => listClips());
+
+// The "Play animation" submenu: each clip, a looping option, and the folder to put more in.
+function clipMenu(send) {
+  const clips = listClips();
+  const openFolder = () => { ensureModelsFolder(); shell.openPath(path.join(userModelsDir(), 'animations')); };
+  if (!clips.length) {
+    return [{ label: 'No clips yet (.vrma files)', enabled: false }, { label: 'Open animations folder', click: openFolder }];
+  }
+  return [
+    ...clips.map((c) => ({ label: c.name + (c.idle ? '  (idle)' : ''), click: send('ui:clip', { url: c.url }) })),
+    { type: 'separator' },
+    { label: 'Loop', submenu: clips.map((c) => ({ label: c.name, click: send('ui:clip', { url: c.url, loop: true }) })) },
+    { label: 'Stop animation', click: send('ui:clip', null) },
+    { label: 'Open animations folder', click: openFolder }
+  ];
+}
+
 // Make sure her models folder exists, with a note about what goes in it.
 function ensureModelsFolder() {
   try {
     const dir = userModelsDir();
     fs.mkdirSync(path.join(dir, 'props'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'animations', 'idle'), { recursive: true });
     const note = path.join(dir, 'PUT_YOUR_MODEL_HERE.txt');
     if (!fs.existsSync(note)) {
       fs.writeFileSync(note, [
@@ -514,6 +554,9 @@ function ensureModelsFolder() {
         'The first .vrm found is used, otherwise the first .glb or .gltf.',
         '',
         'Things she can hold (such as a can to drink from) go in the "props" folder.',
+        '',
+        'Animation clips (.vrma files) go in the "animations" folder: play them from her right-click menu.',
+        'Clips in "animations\\idle" also play now and then on their own when idle animations are on.',
         '',
         'This folder is not touched when Desk Assistant updates, and it is never part of a build.',
         'Check your model\'s license before sharing anything: many models forbid redistribution.',
@@ -751,6 +794,7 @@ ipcMain.on('menu:show', () => {
     }] : []),
     { label: 'Idle animations', type: 'checkbox', checked: settings.idleGestures !== false, click: toggle('idleGestures') },
     { label: 'Play gesture', submenu: gestures.map(([label, id]) => ({ label, click: send('ui:gesture', id) })) },
+    { label: 'Play animation', submenu: clipMenu(send) },
     { label: 'Open models folder', click: () => { ensureModelsFolder(); shell.openPath(userModelsDir()); } },
     {
       label: updater && updater.status().state === 'ready' ? 'Restart to install update' : 'Check for updates...',

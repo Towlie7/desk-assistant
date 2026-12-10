@@ -2,13 +2,14 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 // Messages the main process may push to the page.
-const EVENTS = ['cursor', 'chat:delta', 'settings:changed', 'ui:toggleChat', 'ui:openSettings', 'ui:cleared', 'ui:gesture', 'update:status'];
+const EVENTS = ['cursor', 'chat:delta', 'settings:changed', 'ui:toggleChat', 'ui:openSettings', 'ui:cleared', 'ui:gesture', 'ui:clip', 'update:status'];
 
 contextBridge.exposeInMainWorld('api', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (s) => ipcRenderer.invoke('settings:save', s),
   findModel: () => ipcRenderer.invoke('model:find'),
   findProp: () => ipcRenderer.invoke('prop:find'),
+  listClips: () => ipcRenderer.invoke('clips:list'),
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
   installUpdate: () => ipcRenderer.send('update:install'),
   openModelsFolder: () => ipcRenderer.send('models:open'),

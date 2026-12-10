@@ -90,6 +90,22 @@ hand that brushes her hair. Her relaxed standing pose is worked out from her own
 hang close to her sides whatever model you use. Use right-click > **Play gesture** to
 preview any of them, or switch them off with **Idle animations**.
 
+## Animation clips
+
+Besides her built-in gestures she can play animation clips: `.vrma` files (VRM Animation), the format VRoid
+Studio, VRoid Hub, Blender (with the VRM add-on) and many motion-capture apps export. Put them in the
+`animations` folder inside her models folder (right-click > **Play animation** > **Open animations folder**), then
+right-click > **Play animation** to play one once, or **Loop** to repeat it until **Stop animation**. Clips in
+`animations\idle` also play now and then on their own when **Idle animations** is on.
+
+A clip blends in from whatever she is doing and blends back out at the end, so it never snaps. Only her body
+follows the clip: she keeps her own blinking, lip sync, expressions and gaze. A clip that moves only some bones
+(say, one arm) leaves the rest of her to her own idle animation. Clips made for any VRM character work on her.
+Check each clip's license before sharing it, as with models.
+
+To try it without downloading anything, `node scripts/make-sample-clip.js` writes a short sample, `wave.vrma`, to
+the project's `models/animations` folder (copy it to her models folder in your user data for an installed copy).
+
 ## The can she drinks from
 
 From time to time she pulls a can out, drinks, and puts it away (right-click > **Play gesture** > **Drink a can**
@@ -131,9 +147,11 @@ Other settings (personality prompt, framing, turning the model around) are in th
       index.html       Page and settings panel
       style.css        Styling
       renderer.js      3D avatar, animation, gestures, chat UI
+      clips.js         Plays .vrma animation clips, blended with her own animation
       tuning.js        Numbers you are likely to tweak
     updater.js         Checks GitHub for new versions and installs them
     scripts/release.js Builds the installer and uploads it to a draft GitHub release (npm run release)
+    scripts/make-sample-clip.js  Writes a sample wave clip to models/animations
     models/            Her model, when running from source (installed copies use a folder in your user data)
 
 ## Build an .exe
