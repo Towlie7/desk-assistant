@@ -1,4 +1,5 @@
-// Animation clips (.vrma files: VRM Animation, made in VRoid Studio, Blender, motion capture apps...).
+// Animation clips: .vrma files (VRM Animation, made in VRoid Studio, Blender, motion capture apps...) and
+// Mixamo .fbx files (mixamo.com), which are converted onto her skeleton when loaded.
 // A clip plays on top of her own procedural animation and blends in and out of it, so it starts and ends
 // smoothly from whatever she was doing. Only her body moves with the clip: blinking, lip sync, expressions
 // and where her eyes look stay her own. A clip that moves only some bones (say, one arm) leaves the rest
@@ -32,28 +33,45 @@ export class ClipPlayer {
     this.loader.register((parser) => new VRMAnimationLoaderPlugin(parser));
   }
 
-  // Loads a clip once and keeps it for next time.
+  // Loads a clip once and keeps it for next time: a .vrma, or a Mixamo .fbx.
   load(url) {
     if (!this.cache.has(url)) {
-      const p = this.loader.loadAsync(url).then((gltf) => {
-        const anim = gltf.userData.vrmAnimations && gltf.userData.vrmAnimations[0];
-        if (!anim) throw new Error('not a VRM animation (.vrma) file');
-        const { rotation, translation } = createVRMAnimationHumanoidTracks(anim, this.vrm.humanoid, this.vrm.meta.metaVersion);
-        const rot = new Map();        // bone node -> interpolant
-        for (const [bone, track] of rotation) {
-          const node = this.vrm.humanoid.getNormalizedBoneNode(bone);
-          if (node && !SKIP_BONES.has(bone)) rot.set(node, track.createInterpolant());
-        }
-        const hipsTrack = translation.get('hips');
-        const hips = hipsTrack ? hipsTrack.createInterpolant() : null;
-        const hipsStart = hipsTrack ? new THREE.Vector3().fromArray(hipsTrack.values, 0) : null;   // she moves relative to where it starts
-        if (!rot.size && !hips) throw new Error('the clip moves none of her bones');
-        return { url, duration: Math.max(anim.duration, 0.05), rot, hips, hipsStart };
-      });
+      const p = (/\.fbx$/i.test(url) ? this.loadMixamo(url) : this.loadVrma(url))
+        .then(({ rotation, hipsTrack, duration }) => this.prepare(url, rotation, hipsTrack, duration));
       p.catch(() => this.cache.delete(url));   // a fixed file can be tried again
       this.cache.set(url, p);
     }
     return this.cache.get(url);
+  }
+
+  async loadVrma(url) {
+    const gltf = await this.loader.loadAsync(url);
+    const anim = gltf.userData.vrmAnimations && gltf.userData.vrmAnimations[0];
+    if (!anim) throw new Error('not a VRM animation (.vrma) file');
+    const { rotation, translation } = createVRMAnimationHumanoidTracks(anim, this.vrm.humanoid, this.vrm.meta.metaVersion);
+    return { rotation, hipsTrack: translation.get('hips'), duration: anim.duration };
+  }
+
+  async loadMixamo(url) {
+    if (!this.fbxLoader) {
+      const { FBXLoader } = await import('three/addons/loaders/FBXLoader.js');   // only loaded if a .fbx is used
+      this.fbxLoader = new FBXLoader();
+    }
+    const asset = await this.fbxLoader.loadAsync(url);
+    return mixamoTracks(asset, this.vrm);
+  }
+
+  // Turns bone tracks into what update() samples: an interpolant per bone node.
+  prepare(url, rotation, hipsTrack, duration) {
+    const rot = new Map();
+    for (const [bone, track] of rotation) {
+      const node = this.vrm.humanoid.getNormalizedBoneNode(bone);
+      if (node && !SKIP_BONES.has(bone)) rot.set(node, track.createInterpolant());
+    }
+    const hips = hipsTrack ? hipsTrack.createInterpolant() : null;
+    const hipsStart = hipsTrack ? new THREE.Vector3().fromArray(hipsTrack.values, 0) : null;   // she moves relative to where it starts
+    if (!rot.size && !hips) throw new Error('the clip moves none of her bones');
+    return { url, duration: Math.max(duration, 0.05), rot, hips, hipsStart };
   }
 
   // Plays a clip once (or over and over with loop), blending in from whatever she is doing.
@@ -131,4 +149,79 @@ export class ClipPlayer {
   }
 }
 
-export const clipName = (url) => decodeURIComponent(url.split('/').pop()).replace(/\.vrma$/i, '');
+export const clipName = (url) => decodeURIComponent(url.split('/').pop()).replace(/\.(vrma|fbx)$/i, '');
+
+// ---------------------------------------------------------------- Mixamo
+// Mixamo (mixamo.com) motions download as .fbx files on Mixamo's own skeleton. Its bones map one to one
+// onto VRM's humanoid bones; each bone's rotation is moved from Mixamo's rest pose into VRM's normalized
+// space, where every bone rests with no rotation of its own. (The same method as three-vrm's own example.)
+const MIXAMO_BONES = {
+  Hips: 'hips', Spine: 'spine', Spine1: 'chest', Spine2: 'upperChest', Neck: 'neck', Head: 'head'
+};
+for (const [side, s] of [['Left', 'left'], ['Right', 'right']]) {
+  Object.assign(MIXAMO_BONES, {
+    [side + 'Shoulder']: s + 'Shoulder', [side + 'Arm']: s + 'UpperArm', [side + 'ForeArm']: s + 'LowerArm', [side + 'Hand']: s + 'Hand',
+    [side + 'UpLeg']: s + 'UpperLeg', [side + 'Leg']: s + 'LowerLeg', [side + 'Foot']: s + 'Foot', [side + 'ToeBase']: s + 'Toes',
+    [side + 'HandThumb1']: s + 'ThumbMetacarpal', [side + 'HandThumb2']: s + 'ThumbProximal', [side + 'HandThumb3']: s + 'ThumbDistal'
+  });
+  for (const [mx, vr] of [['Index', 'Index'], ['Middle', 'Middle'], ['Ring', 'Ring'], ['Pinky', 'Little']]) {
+    Object.assign(MIXAMO_BONES, {
+      [side + 'Hand' + mx + '1']: s + vr + 'Proximal', [side + 'Hand' + mx + '2']: s + vr + 'Intermediate', [side + 'Hand' + mx + '3']: s + vr + 'Distal'
+    });
+  }
+}
+// "mixamorig:Hips" arrives as "mixamorigHips" (some downloads use "mixamorig1:" and so on).
+const mixamoBone = (name) => MIXAMO_BONES[name.replace(/^mixamorig\d*:?/, '')];
+
+// Exported for testing. asset: the loaded FBX (an Object3D with .animations). Returns the same shape as a
+// .vrma: rotation tracks by VRM bone name, the hips' position track, and the length.
+export function mixamoTracks(asset, vrm) {
+  const clip = THREE.AnimationClip.findByName(asset.animations, 'mixamo.com') || asset.animations[0];
+  if (!clip) throw new Error('the .fbx file has no animation in it');
+  const flip = vrm.meta && vrm.meta.metaVersion === '0';   // VRM 0.x models face the other way
+  const nodes = {};
+  asset.traverse((o) => { const b = mixamoBone(o.name); if (b && !nodes[b]) nodes[b] = o; });
+  if (!nodes.hips) throw new Error('not a Mixamo animation (no mixamorig bones)');
+  asset.updateWorldMatrix(true, true);
+
+  const restInv = new THREE.Quaternion(), parentRest = new THREE.Quaternion(), q = new THREE.Quaternion();
+  const rotation = new Map();
+  let hipsTrack = null;
+  // Hips positions are taken into world space (whatever the armature's own turn and scale), then scaled by
+  // her hips height over the motion's, so the hips move the right distance for her size.
+  const herHips = vrm.humanoid.normalizedRestPose.hips && vrm.humanoid.normalizedRestPose.hips.position
+    ? vrm.humanoid.normalizedRestPose.hips.position[1] : 1;
+  const hipsParent = nodes.hips.parent ? nodes.hips.parent.matrixWorld : new THREE.Matrix4();
+  const rootY = asset.getWorldPosition(new THREE.Vector3()).y;
+  const motionHips = nodes.hips.getWorldPosition(new THREE.Vector3()).y - rootY;
+  const scale = Math.abs(motionHips) > 1e-6 ? herHips / motionHips : 0;
+  const p = new THREE.Vector3();
+
+  for (const track of clip.tracks) {
+    const dot = track.name.lastIndexOf('.');
+    const bone = mixamoBone(track.name.slice(0, dot));
+    const prop = track.name.slice(dot + 1);
+    const node = bone && nodes[bone];
+    if (!node) continue;
+    if (prop === 'quaternion') {
+      node.getWorldQuaternion(restInv).invert();
+      if (node.parent) node.parent.getWorldQuaternion(parentRest); else parentRest.identity();
+      const v = new Float32Array(track.values.length);
+      for (let i = 0; i < v.length; i += 4) {
+        q.fromArray(track.values, i).premultiply(parentRest).multiply(restInv);
+        v[i] = flip ? -q.x : q.x; v[i + 1] = q.y; v[i + 2] = flip ? -q.z : q.z; v[i + 3] = q.w;
+      }
+      rotation.set(bone, new THREE.QuaternionKeyframeTrack(bone + '.quaternion', track.times, v));
+    } else if (prop === 'position' && bone === 'hips' && scale) {
+      const v = new Float32Array(track.values.length);
+      for (let i = 0; i < v.length; i += 3) {
+        p.fromArray(track.values, i).applyMatrix4(hipsParent);
+        p.y -= rootY;
+        p.multiplyScalar(scale);
+        v[i] = flip ? -p.x : p.x; v[i + 1] = p.y; v[i + 2] = flip ? -p.z : p.z;
+      }
+      hipsTrack = new THREE.VectorKeyframeTrack('hips.position', track.times, v);
+    }
+  }
+  return { rotation, hipsTrack, duration: clip.duration };
+}

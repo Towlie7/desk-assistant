@@ -502,7 +502,7 @@ function findInModels(sub, pick) {
 ipcMain.handle('model:find', () => findInModels('', pickModelFile));
 ipcMain.handle('prop:find', () => findInModels('props', pickPropFile));
 
-// Animation clips (.vrma) in the "animations" folder; the ones in "animations/idle" also play now and
+// Animation clips (.vrma, or Mixamo .fbx) in the "animations" folder; the ones in "animations/idle" also play now and
 // then on their own. A clip in your models folder wins over one with the same name in the project's.
 function listClips() {
   const found = new Map();
@@ -514,8 +514,8 @@ function listClips() {
     for (const sub of ['animations', 'animations/idle']) {
       let files = [];
       try { files = fs.readdirSync(path.join(root.dir, sub)); } catch { continue; }
-      for (const f of files.filter((x) => /\.vrma$/i.test(x)).sort()) {
-        const name = f.replace(/\.vrma$/i, '');
+      for (const f of files.filter((x) => /\.(vrma|fbx)$/i.test(x)).sort()) {
+        const name = f.replace(/\.(vrma|fbx)$/i, '');
         if (found.has(name)) continue;
         found.set(name, { name, url: root.url + sub + '/' + encodeURIComponent(f), idle: sub.endsWith('idle') });
       }
@@ -530,7 +530,7 @@ function clipMenu(send) {
   const clips = listClips();
   const openFolder = () => { ensureModelsFolder(); shell.openPath(path.join(userModelsDir(), 'animations')); };
   if (!clips.length) {
-    return [{ label: 'No clips yet (.vrma files)', enabled: false }, { label: 'Open animations folder', click: openFolder }];
+    return [{ label: 'No clips yet (.vrma or Mixamo .fbx files)', enabled: false }, { label: 'Open animations folder', click: openFolder }];
   }
   return [
     ...clips.map((c) => ({ label: c.name + (c.idle ? '  (idle)' : ''), click: send('ui:clip', { url: c.url }) })),
@@ -555,7 +555,7 @@ function ensureModelsFolder() {
         '',
         'Things she can hold (such as a can to drink from) go in the "props" folder.',
         '',
-        'Animation clips (.vrma files) go in the "animations" folder: play them from her right-click menu.',
+        'Animation clips (.vrma files, or Mixamo .fbx files) go in the "animations" folder: play them from her right-click menu.',
         'Clips in "animations\\idle" also play now and then on their own when idle animations are on.',
         '',
         'This folder is not touched when Desk Assistant updates, and it is never part of a build.',

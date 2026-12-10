@@ -98,6 +98,16 @@ Studio, VRoid Hub, Blender (with the VRM add-on) and many motion-capture apps ex
 right-click > **Play animation** to play one once, or **Loop** to repeat it until **Stop animation**. Clips in
 `animations\idle` also play now and then on their own when **Idle animations** is on.
 
+**Mixamo clips work too.** [Mixamo](https://www.mixamo.com) (free with an Adobe account) has thousands of
+motion-capture clips: idles, waves, thinking poses, dances. Pick any character there (or upload none), choose an
+animation, and download it as **FBX** (either "With Skin" or "Without Skin"; tick **In Place** for walks and runs
+so she stays put). Drop the `.fbx` file into the same `animations` folder: she converts it onto her own skeleton
+when it loads. Mixamo's license lets you use its animations in your own projects; you cannot resell the files
+themselves.
+
+Where to find more `.vrma` clips: VRoid's free official pack (greeting, peace sign, spin, model pose and more) and
+community packs on BOOTH (search for "vrma"); check each one's terms.
+
 A clip blends in from whatever she is doing and blends back out at the end, so it never snaps. Only her body
 follows the clip: she keeps her own blinking, lip sync, expressions and gaze. A clip that moves only some bones
 (say, one arm) leaves the rest of her to her own idle animation. Clips made for any VRM character work on her.
@@ -147,7 +157,7 @@ Other settings (personality prompt, framing, turning the model around) are in th
       index.html       Page and settings panel
       style.css        Styling
       renderer.js      3D avatar, animation, gestures, chat UI
-      clips.js         Plays .vrma animation clips, blended with her own animation
+      clips.js         Plays .vrma and Mixamo .fbx animation clips, blended with her own animation
       tuning.js        Numbers you are likely to tweak
     updater.js         Checks GitHub for new versions and installs them
     scripts/release.js Builds the installer and uploads it to a draft GitHub release (npm run release)

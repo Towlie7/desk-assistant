@@ -102,7 +102,8 @@ function setupModel(root, gltfClips) {
   if (vrm) {
     for (const b of VRMNS.VRMHumanBoneList) bones[b] = vrm.humanoid.getNormalizedBoneNode(b);   // looked up once, used every frame
     relaxPose(); setupLegs(); setupGestures(); setupHandColliders(); setupHairPush(); setupProp(); if (vrm.lookAt) vrm.lookAt.target = gaze;
-    clips = new ClipPlayer(vrm);    refreshClips();
+    clips = new ClipPlayer(vrm);
+    refreshClips();
   }
   root.traverse((o) => {
     if (!vrm && o.isBone && !headBone && /head/i.test(o.name) && !/end|top|tip/i.test(o.name)) {
