@@ -160,7 +160,8 @@ six hours) or when you ask: right-click her > **Check for updates...**, or **Set
 1. Create a **public** repository on GitHub (private repositories are not supported). Do not put your model or
    any key in it: the `.gitignore` here already leaves out `models/` and common key files.
 2. In `package.json`, under `build.publish`, replace `YOUR_GITHUB_NAME` (and the repository name, if different).
-3. In her **Settings**, enter the same repository as `owner/name` (for example `yourname/desk-assistant`).
+3. That's all: she checks the repository named in `build.publish` by default. Settings > **GitHub repository for
+   updates** can point her at a different `owner/name`; leaving it blank goes back to the default.
 
 ### Publishing a new version
 

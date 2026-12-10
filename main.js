@@ -7,6 +7,16 @@ const sdk = require('@anthropic-ai/sdk');
 const Anthropic = sdk.default || sdk.Anthropic || sdk;
 const { createUpdater, parseRepo } = require('./updater');
 
+// Where releases are published (build.publish in package.json, which ships inside every build).
+// Used as the update repository unless she is given another one in Settings.
+const DEFAULT_UPDATE_REPO = (() => {
+  try {
+    const gh = (require('./package.json').build.publish || []).find(p => p.provider === 'github');
+    const repo = gh && gh.owner !== 'YOUR_GITHUB_NAME' ? parseRepo(`${gh.owner}/${gh.repo}`) : null;
+    return repo ? repo.slug : '';
+  } catch { return ''; }
+})();
+
 // Only one copy of the app at a time.
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
@@ -48,7 +58,7 @@ const DEFAULTS = {
   alwaysOnTop: true,
   idleGestures: true,
   autoUpdate: true,     // check GitHub for new versions in the background
-  updateRepo: '',       // where new versions are published, as owner/name
+  updateRepo: DEFAULT_UPDATE_REPO,   // where new versions are published, as owner/name
   skippedVersion: '',   // a version she was told to stop mentioning
   framing: 'full',      // 'full' or 'upper'
   modelRotation: 0      // degrees, fixes a model that faces the wrong way
@@ -83,6 +93,8 @@ function loadSettings() {
   delete settings.apiKeyEnc;
   delete settings.model;
   if (!settings.providers[settings.provider]) settings.provider = 'claude';
+  // Older copies saved an empty repository; a blank one means "use the default".
+  if (!settings.updateRepo) settings.updateRepo = DEFAULT_UPDATE_REPO;
 }
 
 function saveSettings() {
@@ -434,7 +446,7 @@ ipcMain.handle('settings:save', async (_e, patch) => {
     const raw = patch.updateRepo.trim();
     const repo = raw ? parseRepo(raw) : null;
     if (raw && !repo) return { error: 'Enter the update repository as owner/name, for example yourname/desk-assistant.' };
-    settings.updateRepo = repo ? repo.slug : '';
+    settings.updateRepo = repo ? repo.slug : DEFAULT_UPDATE_REPO;   // clearing the box restores the default
   }
   if (providerConfig && settings.providers[providerConfig.id]) {
     const p = settings.providers[providerConfig.id];
