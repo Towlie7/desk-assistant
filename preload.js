@@ -1,0 +1,25 @@
+// Preload: the only bridge between the page and the main process.
+const { contextBridge, ipcRenderer } = require('electron');
+
+// Messages the main process may push to the page.
+const EVENTS = ['cursor', 'chat:delta', 'settings:changed', 'ui:toggleChat', 'ui:openSettings', 'ui:cleared', 'ui:gesture', 'update:status'];
+
+contextBridge.exposeInMainWorld('api', {
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  saveSettings: (s) => ipcRenderer.invoke('settings:save', s),
+  findModel: () => ipcRenderer.invoke('model:find'),
+  findProp: () => ipcRenderer.invoke('prop:find'),
+  checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  installUpdate: () => ipcRenderer.send('update:install'),
+  openModelsFolder: () => ipcRenderer.send('models:open'),
+  send: (text) => ipcRenderer.invoke('chat:send', text),
+  setExpanded: (v) => ipcRenderer.send('window:setExpanded', v),
+  dragStart: () => ipcRenderer.send('window:dragStart'),
+  dragMove: () => ipcRenderer.send('window:dragMove'),
+  dragEnd: () => ipcRenderer.send('window:dragEnd'),
+  showMenu: () => ipcRenderer.send('menu:show'),
+  setClickThrough: (through) => ipcRenderer.send('window:setClickThrough', !!through),
+  on: (channel, fn) => {
+    if (EVENTS.includes(channel)) ipcRenderer.on(channel, (_e, ...args) => fn(...args));
+  }
+});

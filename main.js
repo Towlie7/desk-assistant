@@ -1,0 +1,756 @@
+// Desk Assistant: main process (window, settings, AI requests, system menu).
+const { app, BrowserWindow, ipcMain, Menu, protocol, net, screen, globalShortcut, safeStorage, dialog, shell } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { pathToFileURL } = require('url');
+const sdk = require('@anthropic-ai/sdk');
+const Anthropic = sdk.default || sdk.Anthropic || sdk;
+const { createUpdater, parseRepo } = require('./updater');
+
+// Only one copy of the app at a time.
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
+
+// Custom scheme so the renderer can load ES modules, models and textures safely.
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
+]);
+
+// ------------------------------------------------------------------ constants
+
+// Window layout at 100% size: the avatar area is 320 x 420; opening the chat adds 280 above it.
+const BASE = { stageW: 320, stageH: 420, chatH: 280, minChatH: 200, expandedMinW: 380 };
+const SERVED_DIRS = ['renderer', 'models', 'node_modules']; // the only folders app:// may read from
+const MAX_HISTORY = 40;
+
+const PROVIDER_DEFAULTS = {
+  claude: { label: 'Claude (Anthropic)', model: 'claude-sonnet-5-5', baseUrl: '', keyEnc: '' },
+  gemini: { label: 'Google Gemini', model: 'gemini-3.8-flash', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/', keyEnc: '' },
+  groq: { label: 'Groq', model: '', baseUrl: 'https://api.groq.com/openai/v1', keyEnc: '' },
+  ollama: { label: 'Ollama (on this PC)', model: '', baseUrl: 'http://localhost:11434/v1', keyEnc: '' },
+  aws: { label: 'Amazon Bedrock (AWS)', model: 'global.anthropic.claude-haiku-5-5', region: 'us-east-1', baseUrl: '', keyEnc: '' },
+  custom: { label: 'Custom (OpenAI-compatible)', model: '', baseUrl: '', keyEnc: '' }
+};
+
+const DEFAULTS = {
+  provider: 'claude',
+  systemPrompt:
+    'You are a small animated assistant who lives on the user\'s Windows desktop. ' +
+    'You are sharp, curious and a little dry, with a scientist\'s mind and a warm streak you do not always admit to. ' +
+    'Keep replies short and conversational (usually 1-3 sentences) unless the user asks for detail. ' +
+    'Plain text only, no markdown.',
+  modelScale: 1,        // size of the whole avatar (the window grows with it)
+  clickThrough: true,   // the mouse only reaches her, not the empty space around her
+  voiceEnabled: false,
+  voiceName: '',
+  voicePitch: 1.1,
+  voiceRate: 1.05,
+  alwaysOnTop: true,
+  idleGestures: true,
+  autoUpdate: true,     // check GitHub for new versions in the background
+  updateRepo: '',       // where new versions are published, as owner/name
+  skippedVersion: '',   // a version she was told to stop mentioning
+  framing: 'full',      // 'full' or 'upper'
+  modelRotation: 0      // degrees, fixes a model that faces the wrong way
+};
+
+// ------------------------------------------------------------------ state
+
+let settings = { ...DEFAULTS };
+let win = null;
+let winSize = null;     // current window size, so dragging never changes it
+let expanded = false;   // is the chat open?
+let history = [];
+let chatEpoch = 0;      // bumps whenever the conversation is cleared
+let cursorTimer = null;
+let updater = null;
+
+// ------------------------------------------------------------------ settings
+
+const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
+
+function loadSettings() {
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(settingsPath(), 'utf8')); } catch { /* first run */ }
+  settings = { ...DEFAULTS, ...saved };
+  settings.providers = {};
+  for (const [id, def] of Object.entries(PROVIDER_DEFAULTS)) {
+    settings.providers[id] = { ...def, ...((saved.providers || {})[id] || {}) };
+  }
+  // Carry over settings saved by the earlier Claude-only version.
+  if (saved.apiKeyEnc && !settings.providers.claude.keyEnc) settings.providers.claude.keyEnc = saved.apiKeyEnc;
+  if (saved.model && !(saved.providers || {}).claude) settings.providers.claude.model = saved.model;
+  delete settings.apiKeyEnc;
+  delete settings.model;
+  if (!settings.providers[settings.provider]) settings.provider = 'claude';
+}
+
+function saveSettings() {
+  fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
+  fs.writeFileSync(settingsPath(), JSON.stringify(settings, null, 2));
+}
+
+// Keys are stored encrypted with the OS (Windows DPAPI) and only ever decrypted here, in the main process.
+async function getApiKey(id) {
+  const enc = settings.providers[id] && settings.providers[id].keyEnc;
+  if (enc) {
+    try {
+      const r = await safeStorage.decryptStringAsync(Buffer.from(enc, 'base64'));
+      if (r && r.result) {
+        if (r.shouldReEncrypt) {
+          try {
+            settings.providers[id].keyEnc = (await safeStorage.encryptStringAsync(r.result)).toString('base64');
+            saveSettings();
+          } catch { /* keep the old copy */ }
+        }
+        return r.result;
+      }
+    } catch { /* fall through */ }
+  }
+  return id === 'claude' ? (process.env.ANTHROPIC_API_KEY || '') : '';
+}
+
+// What the renderer is allowed to see: never the keys themselves.
+function publicSettings() {
+  const providers = {};
+  for (const [id, p] of Object.entries(settings.providers)) {
+    providers[id] = {
+      label: p.label,
+      model: p.model,
+      baseUrl: p.baseUrl,
+      region: p.region,
+      hasKey: !!p.keyEnc || (id === 'claude' && !!process.env.ANTHROPIC_API_KEY)
+    };
+  }
+  const { providers: _omit, ...rest } = settings;
+  return {
+    ...rest,
+    providers,
+    effectiveScale: scaleFactor(),
+    maxScale: maxScaleFor(currentDisplay()),
+    appVersion: app.getVersion(),
+    updateMode: updater ? updater.mode() : 'notify',
+    updateStatus: updater ? updater.status() : null
+  };
+}
+
+// AWS region names look like us-east-1 or eu-central-1. Strictly checked, because the API key is sent
+// to an address built from it.
+const validRegion = (r) => typeof r === 'string' && /^[a-z]{2}(-[a-z]+)+-\d{1,2}$/.test(r);
+
+function pushSettings() {
+  if (win && !win.isDestroyed()) win.webContents.send('settings:changed', publicSettings());
+}
+
+// Accept only the settings we know about, with sane types and ranges.
+function sanitizeSettings(p) {
+  const out = {};
+  if (typeof p.provider === 'string' && settings.providers[p.provider]) out.provider = p.provider;
+  if (typeof p.systemPrompt === 'string') out.systemPrompt = p.systemPrompt.slice(0, 4000);
+  for (const k of ['voiceEnabled', 'alwaysOnTop', 'idleGestures', 'clickThrough', 'autoUpdate']) {
+    if (typeof p[k] === 'boolean') out[k] = p[k];
+  }
+  if (typeof p.voiceName === 'string') out.voiceName = p.voiceName;
+  for (const [k, lo, hi] of [['voicePitch', 0.5, 2], ['voiceRate', 0.5, 2], ['modelRotation', -360, 360], ['modelScale', 0.5, 2]]) {
+    const n = Number(p[k]);
+    if (p[k] !== undefined && Number.isFinite(n)) out[k] = Math.min(hi, Math.max(lo, n));
+  }
+  if (p.framing === 'full' || p.framing === 'upper') out.framing = p.framing;
+  return out;
+}
+
+// ------------------------------------------------------------------ window
+
+// The biggest size that still fits the screen with at least a small chat open under (or over) her.
+function maxScaleFor(display) {
+  return Math.max(0.5, (display.workArea.height - BASE.minChatH - 16) / BASE.stageH);
+}
+function currentDisplay() {
+  return win && !win.isDestroyed() ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay();
+}
+function scaleFactor(display = currentDisplay()) {
+  return Math.min(Number(settings.modelScale) || 1, maxScaleFor(display));
+}
+function sizeFor(isExpanded, display = currentDisplay()) {
+  const k = scaleFactor(display);
+  const stageW = Math.round(BASE.stageW * k);
+  const stageH = Math.round(BASE.stageH * k);
+  if (!isExpanded) return { width: stageW, height: stageH };
+  const room = display.workArea.height - 16;               // never taller than the screen
+  return { width: Math.max(stageW, BASE.expandedMinW), height: Math.min(stageH + BASE.chatH, room) };
+}
+
+// Windows can resize a window by itself while it crosses between screens with different scaling,
+// so set the bounds again if the size did not come out as asked.
+function setWindowBounds(b) {
+  win.setBounds(b);
+  const got = win.getBounds();
+  if (got.width !== b.width || got.height !== b.height) win.setBounds(b);
+}
+
+// Resize the window for the current size setting and chat state, keeping its bottom-right corner in place
+// and the whole window on the screen it is on.
+function applyWindowSize() {
+  if (!win || win.isDestroyed()) return;
+  const size = sizeFor(expanded);
+  const b = win.getBounds();
+  const wa = screen.getDisplayMatching(b).workArea;
+  let x = b.x + b.width - size.width;
+  let y = b.y + b.height - size.height;
+  x = Math.min(Math.max(x, wa.x), Math.max(wa.x, wa.x + wa.width - size.width));
+  y = Math.min(Math.max(y, wa.y), Math.max(wa.y, wa.y + wa.height - size.height));
+  setWindowBounds({ x, y, width: size.width, height: size.height });
+  winSize = size;
+}
+
+// ------------------------------------------------------------------ monitors
+
+const MARGIN = { x: 24, y: 12 };   // gap to the screen edge when she is placed on a monitor
+
+// Left to right, so "Monitor 1, 2, 3" follows how they sit on your desk.
+function sortedDisplays() {
+  return screen.getAllDisplays().slice().sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y);
+}
+
+function displayLabel(d, i) {
+  const main = screen.getPrimaryDisplay();
+  let where = 'main';
+  if (d.id !== main.id) {
+    where = d.bounds.x + d.bounds.width <= main.bounds.x ? 'left of main'
+      : d.bounds.x >= main.bounds.x + main.bounds.width ? 'right of main'
+      : d.bounds.y < main.bounds.y ? 'above main' : 'below main';
+  }
+  return `Monitor ${i + 1} (${d.size.width}x${d.size.height}, ${where})`;
+}
+
+// Where she stood last time, as the bottom-right corner of her window.
+function rememberPosition() {
+  if (!win || win.isDestroyed()) return;
+  const b = win.getBounds();
+  settings.windowAnchor = { x: b.x + b.width, y: b.y + b.height };
+  saveSettings();
+}
+
+// Stand on the bottom-right of a chosen monitor.
+function moveToDisplay(d) {
+  if (!win || win.isDestroyed()) return;
+  const size = sizeFor(expanded, d);
+  const wa = d.workArea;
+  setWindowBounds({
+    x: Math.max(wa.x, wa.x + wa.width - size.width - MARGIN.x),
+    y: Math.max(wa.y, wa.y + wa.height - size.height - MARGIN.y),
+    width: size.width,
+    height: size.height
+  });
+  winSize = size;
+  rememberPosition();
+  pushSettings();
+}
+
+function nextDisplay() {
+  if (!win || win.isDestroyed()) return;
+  const all = sortedDisplays();
+  if (all.length < 2) return;
+  const here = screen.getDisplayMatching(win.getBounds());
+  const i = all.findIndex((d) => d.id === here.id);
+  moveToDisplay(all[(i + 1) % all.length]);
+}
+
+// After a move or a change in your monitors: fit the size to the screen she is on, keep her fully on it, remember where she is.
+function settleWindow() {
+  applyWindowSize();
+  rememberPosition();
+  pushSettings();
+}
+
+// The saved spot if it is still on a connected monitor (at least half of her), otherwise the main monitor's corner.
+function startPosition(size) {
+  const a = settings.windowAnchor;
+  if (a && Number.isFinite(a.x) && Number.isFinite(a.y)) {
+    const rect = { x: a.x - size.width, y: a.y - size.height, width: size.width, height: size.height };
+    const wa = screen.getDisplayMatching(rect).workArea;
+    const ix = Math.max(0, Math.min(rect.x + rect.width, wa.x + wa.width) - Math.max(rect.x, wa.x));
+    const iy = Math.max(0, Math.min(rect.y + rect.height, wa.y + wa.height) - Math.max(rect.y, wa.y));
+    if (ix * iy >= 0.5 * rect.width * rect.height) return { x: rect.x, y: rect.y };
+  }
+  const wa = screen.getPrimaryDisplay().workArea;
+  return { x: wa.x + wa.width - size.width - MARGIN.x, y: wa.y + wa.height - size.height - MARGIN.y };
+}
+
+// Dragging uses the cursor's position on the whole desktop, so it behaves the same across monitors
+// with different scaling and layouts.
+let dragOffset = null;
+function beginDrag() {
+  if (!win || win.isDestroyed()) return;
+  const p = screen.getCursorScreenPoint();
+  const b = win.getBounds();
+  dragOffset = { x: p.x - b.x, y: p.y - b.y };
+}
+function dragTo() {
+  if (!win || win.isDestroyed() || !dragOffset) return;
+  const p = screen.getCursorScreenPoint();
+  setWindowBounds({ x: p.x - dragOffset.x, y: p.y - dragOffset.y, width: winSize.width, height: winSize.height });
+}
+function endDrag() {
+  if (!dragOffset) return;
+  dragOffset = null;
+  settleWindow();      // let go between two monitors and she settles fully onto the one she is mostly on
+}
+
+function createWindow() {
+  winSize = sizeFor(false);
+  const pos = startPosition(winSize);
+  win = new BrowserWindow({
+    width: winSize.width,
+    height: winSize.height,
+    x: pos.x,
+    y: pos.y,
+    transparent: true,
+    frame: false,
+    resizable: false,
+    hasShadow: false,
+    alwaysOnTop: settings.alwaysOnTop,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.on('closed', () => { win = null; });
+  applyWindowSize();     // fit the size to the monitor she starts on
+  win.loadURL('app://local/renderer/index.html');
+}
+
+// Her models live in a folder in your user data (not inside the program), so updating the program never
+// touches them and a build of the program never contains them.
+const userModelsDir = () => path.join(app.getPath('userData'), 'models');
+
+// Maps an app:// URL to a file inside the project, or inside the models folder in your user data
+// ("usermodels"), or null if it is outside the allowed places.
+function resolveAppPath(urlString) {
+  try {
+    const rel = decodeURIComponent(new URL(urlString).pathname).replace(/^\/+/, '');
+    const first = rel.split('/')[0];
+    if (first === 'usermodels') {
+      const inner = rel.slice('usermodels'.length).replace(/^\/+/, '');
+      if (!inner) return null;
+      const base = userModelsDir();
+      const full = path.resolve(base, inner);
+      const inside = path.relative(base, full);
+      return !inside || inside.startsWith('..') || path.isAbsolute(inside) ? null : full;
+    }
+    const full = path.resolve(__dirname, rel);
+    const inside = path.relative(__dirname, full);
+    if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) return null;
+    return SERVED_DIRS.includes(inside.split(path.sep)[0]) ? full : null;
+  } catch {
+    return null;
+  }
+}
+
+// Lets the avatar's head follow the cursor anywhere on the desktop.
+function startCursorTracking() {
+  let last = '';
+  const clamp = (v) => Math.max(-1, Math.min(1, v));
+  cursorTimer = setInterval(() => {
+    if (!win || win.isDestroyed() || !win.isVisible()) return;
+    const p = screen.getCursorScreenPoint();
+    const b = win.getBounds();
+    const x = clamp((p.x - (b.x + b.width / 2)) / 700);
+    const y = clamp((p.y - (b.y + b.height - 260)) / 450);
+    const key = x.toFixed(3) + ',' + y.toFixed(3);
+    if (key === last) return;                       // nothing moved, nothing to send
+    last = key;
+    win.webContents.send('cursor', { x, y });
+  }, 50);
+}
+
+if (gotLock) {
+  app.on('second-instance', () => {
+    if (win) { win.show(); win.focus(); }
+  });
+
+  app.whenReady().then(() => {
+    protocol.handle('app', (req) => {
+      const full = resolveAppPath(req.url);
+      if (!full) return new Response('Not found', { status: 404 });
+      return net.fetch(pathToFileURL(full).toString());
+    });
+
+    loadSettings();
+    ensureModelsFolder();
+    createWindow();
+
+    updater = createUpdater({
+      app,
+      fetch: (url, opts) => net.fetch(url, opts),
+      dialog,
+      shell,
+      // An installed copy can replace itself; the portable build and `npm start` just point you at the download.
+      canSelfUpdate: () => app.isPackaged && !process.env.PORTABLE_EXECUTABLE_FILE,
+      getAutoUpdater: () => require('electron-updater').autoUpdater,
+      getSettings: () => settings,
+      patchSettings: (patch) => { Object.assign(settings, patch); saveSettings(); },
+      notify: (s) => { if (win && !win.isDestroyed()) win.webContents.send('update:status', s); },
+      log: (...a) => console.log('[update]', ...a)
+    });
+    updater.start();
+
+    const ok = globalShortcut.register('CommandOrControl+Alt+Space', () => {
+      if (!win) return;
+      win.show();
+      win.focus();
+      win.webContents.send('ui:toggleChat');
+    });
+    if (!ok) console.warn('Ctrl+Alt+Space is already taken by another program, so the shortcut is off.');
+
+    const okMonitor = globalShortcut.register('CommandOrControl+Alt+M', nextDisplay);
+    if (!okMonitor) console.warn('Ctrl+Alt+M is already taken by another program, so the monitor shortcut is off.');
+
+    // Monitors being plugged in, removed or rearranged: keep her on a screen.
+    for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, settleWindow);
+
+    startCursorTracking();
+  });
+}
+
+app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  if (cursorTimer) clearInterval(cursorTimer);
+  if (updater) updater.stop();
+});
+
+// ------------------------------------------------------------------ settings and model IPC
+
+ipcMain.handle('settings:get', () => publicSettings());
+
+ipcMain.handle('settings:save', async (_e, patch) => {
+  const { providerConfig } = patch || {};
+  settings = { ...settings, ...sanitizeSettings(patch || {}) };
+  if (patch && typeof patch.updateRepo === 'string') {
+    const raw = patch.updateRepo.trim();
+    const repo = raw ? parseRepo(raw) : null;
+    if (raw && !repo) return { error: 'Enter the update repository as owner/name, for example yourname/desk-assistant.' };
+    settings.updateRepo = repo ? repo.slug : '';
+  }
+  if (providerConfig && settings.providers[providerConfig.id]) {
+    const p = settings.providers[providerConfig.id];
+    if (typeof providerConfig.model === 'string') p.model = providerConfig.model.trim();
+    if (typeof providerConfig.baseUrl === 'string') p.baseUrl = providerConfig.baseUrl.trim();
+    if (providerConfig.id === 'aws' && typeof providerConfig.region === 'string') {
+      const region = providerConfig.region.trim().toLowerCase();
+      if (!validRegion(region)) return { error: 'Enter an AWS region such as us-east-1 or eu-central-1.' };
+      p.region = region;
+    }
+    if (typeof providerConfig.apiKey === 'string' && providerConfig.apiKey.trim()) {
+      if (!(await safeStorage.isAsyncEncryptionAvailable())) return { error: 'Secure storage is not available on this system.' };
+      p.keyEnc = (await safeStorage.encryptStringAsync(providerConfig.apiKey.trim())).toString('base64');
+    }
+  }
+  saveSettings();
+  if (win) {
+    win.setAlwaysOnTop(!!settings.alwaysOnTop);
+    applyWindowSize();
+    if (settings.clickThrough === false) win.setIgnoreMouseEvents(false);
+  }
+  if (updater) updater.start();     // pick up a changed repository or the automatic-check setting
+  pushSettings();
+  return publicSettings();
+});
+
+// The first .vrm, otherwise the first .glb or .gltf.
+function pickModelFile(files) {
+  return files.find((f) => /\.vrm$/i.test(f)) || files.find((f) => /\.(glb|gltf)$/i.test(f)) || null;
+}
+
+// A prop she can hold (the can she drinks from): the best .glb or .gltf, preferring a name like "can".
+function pickPropFile(files) {
+  const models = files.filter((f) => /\.(glb|gltf)$/i.test(f));
+  return models.find((f) => /can|soda|pepper/i.test(f)) || models[0] || null;
+}
+
+// Looks in your models folder first, then in the project's own models folder (handy when running from source).
+function findInModels(sub, pick) {
+  const roots = [
+    { dir: userModelsDir(), url: 'app://local/usermodels/' },
+    { dir: path.join(__dirname, 'models'), url: 'app://local/models/' }
+  ];
+  for (const root of roots) {
+    try {
+      const file = pick(fs.readdirSync(sub ? path.join(root.dir, sub) : root.dir));
+      if (file) return root.url + (sub ? sub + '/' : '') + encodeURIComponent(file);
+    } catch { /* that folder does not exist: try the next */ }
+  }
+  return null;
+}
+
+ipcMain.handle('model:find', () => findInModels('', pickModelFile));
+ipcMain.handle('prop:find', () => findInModels('props', pickPropFile));
+
+// Make sure her models folder exists, with a note about what goes in it.
+function ensureModelsFolder() {
+  try {
+    const dir = userModelsDir();
+    fs.mkdirSync(path.join(dir, 'props'), { recursive: true });
+    const note = path.join(dir, 'PUT_YOUR_MODEL_HERE.txt');
+    if (!fs.existsSync(note)) {
+      fs.writeFileSync(note, [
+        'Put her model in this folder: a .vrm (from VRoid), or a .glb / .gltf (with its .bin and textures folder).',
+        'The first .vrm found is used, otherwise the first .glb or .gltf.',
+        '',
+        'Things she can hold (such as a can to drink from) go in the "props" folder.',
+        '',
+        'This folder is not touched when Desk Assistant updates, and it is never part of a build.',
+        'Check your model\'s license before sharing anything: many models forbid redistribution.',
+        ''
+      ].join('\r\n'));
+    }
+  } catch (err) {
+    console.warn('Could not create the models folder:', err.message);
+  }
+}
+
+ipcMain.on('models:open', () => { ensureModelsFolder(); shell.openPath(userModelsDir()); });
+
+// ------------------------------------------------------------------ updates
+
+ipcMain.handle('update:check', async () => {
+  if (!updater) return null;
+  await updater.check({ manual: true, dialogs: false });
+  return updater.status();
+});
+ipcMain.on('update:install', () => { if (updater) updater.install(); });
+
+// ------------------------------------------------------------------ chat
+
+function clearHistory() {
+  history = [];
+  chatEpoch++;
+}
+
+function trimHistory() {
+  if (history.length > MAX_HISTORY) history = history.slice(-MAX_HISTORY);
+  while (history.length && history[0].role !== 'user') history.shift(); // APIs want the first message from the user
+}
+
+function systemText(cfg) {
+  return settings.systemPrompt +
+    `\n\n(For reference only: you are running on the model "${cfg.model}" via ${cfg.label}. Mention this only if asked.)`;
+}
+
+async function chatClaude(key, cfg, onDelta) {
+  const client = new Anthropic({ apiKey: key });
+  const stream = client.messages.stream({
+    model: cfg.model,
+    max_tokens: 1024,
+    system: systemText(cfg),
+    messages: history
+  });
+  stream.on('text', onDelta);
+  const final = await stream.finalMessage();
+  return final.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+}
+
+// Where to send chat requests for a service. Amazon Bedrock builds its address from the region, and
+// AWS documents two forms of it, so the second is tried if the first is not found.
+function endpointsFor(id, cfg) {
+  if (id === 'aws') {
+    if (!validRegion(cfg.region)) throw new Error('Enter an AWS region such as us-east-1 in Settings.');
+    const host = `https://bedrock-runtime.${cfg.region}.amazonaws.com`;
+    return [host + '/openai/v1', host + '/v1'];
+  }
+  if (!cfg.baseUrl) throw new Error('Set a service address (base URL) in Settings.');
+  return [cfg.baseUrl];
+}
+
+function errorHint(id, status) {
+  if (status === 503) return ' Their servers are busy. Wait a minute and try again, or pick another model in Settings.';
+  if (status === 429) return ' Too many requests, or you hit a usage limit. Wait a bit, or pick another model in Settings.';
+  if (id === 'aws' && (status === 401 || status === 403)) {
+    return ' Check that the Bedrock API key is correct and has not expired, and that it may use this model in this region.';
+  }
+  if (id === 'aws' && status === 404) {
+    return ' Check the model ID (for example global.anthropic.claude-haiku-5-5) and that this region offers the model.';
+  }
+  return '';
+}
+
+// One chat request. net.fetch uses the same network stack as Chrome (system proxy, certificates, VPN settings).
+// Busy or rate-limited responses (503, 429...) are retried a few times before giving up.
+async function postChat(url, key, body, model) {
+  const waits = [2000, 5000, 10000];
+  let res;
+  for (let attempt = 0; ; attempt++) {
+    console.log('[chat] sending to', url, 'model', model, 'attempt', attempt + 1);
+    res = await net.fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60000)
+    });
+    console.log('[chat] response status', res.status);
+    if (res.ok || ![429, 500, 502, 503, 504].includes(res.status) || attempt >= waits.length) return res;
+    await res.text().catch(() => '');
+    await new Promise((r) => setTimeout(r, waits[attempt]));
+  }
+}
+
+// Gemini, Groq, Ollama, Amazon Bedrock and most other services speak the same "OpenAI-style" API.
+async function chatOpenAIStyle(id, key, cfg, onDelta) {
+  const bases = endpointsFor(id, cfg);
+  const body = {
+    model: cfg.model,
+    stream: true,
+    messages: [{ role: 'system', content: systemText(cfg) }, ...history]
+  };
+  if (id === 'gemini') body.reasoning_effort = 'low'; // keep replies quick
+
+  let res;
+  for (const base of bases) {
+    res = await postChat(base.replace(/\/+$/, '') + '/chat/completions', key, body, cfg.model);
+    if (res.status !== 404) break;       // a 404 can just mean the other form of the address is the right one
+  }
+
+  if (!res.ok) {
+    const t = await res.text().catch(() => '');
+    let msg = t.slice(0, 300);
+    try {
+      const j = JSON.parse(t);
+      const err = Array.isArray(j) ? j[0] && j[0].error : j.error;
+      if (err && err.message) msg = err.message;
+      else if (j && j.message) msg = j.message;
+    } catch { /* keep the raw text */ }
+    throw new Error(`${cfg.label} error ${res.status}: ${msg}${errorHint(id, res.status)}`);
+  }
+
+  // Server-sent events: one "data: {...}" line per chunk.
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '', out = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (data === '[DONE]') continue;
+      try {
+        const piece = JSON.parse(data).choices?.[0]?.delta?.content;
+        if (piece) { out += piece; onDelta(piece); }
+      } catch { /* ignore partial lines */ }
+    }
+  }
+  if (!out) throw new Error(`${cfg.label} sent an empty reply.`);
+  return out;
+}
+
+ipcMain.handle('chat:send', async (e, text) => {
+  const epoch = chatEpoch;
+  let pushed = false;
+  try {
+    const id = settings.provider;
+    const cfg = settings.providers[id];
+    const key = await getApiKey(id);
+    if (id !== 'ollama' && !key) return { error: `No API key for ${cfg.label} yet. Right-click me, open Settings and paste one.` };
+    if (!cfg.model) return { error: `Enter a model name for ${cfg.label} in Settings.` };
+    history.push({ role: 'user', content: String(text) });
+    pushed = true;
+    const onDelta = (t) => e.sender.send('chat:delta', t);
+    const reply = id === 'claude'
+      ? await chatClaude(key, cfg, onDelta)
+      : await chatOpenAIStyle(id, key, cfg, onDelta);
+    if (epoch === chatEpoch) {           // skip if the conversation was cleared while we waited
+      history.push({ role: 'assistant', content: reply });
+      trimHistory();
+    }
+    return { text: reply };
+  } catch (err) {
+    console.error('[chat error]', err);
+    if (pushed && epoch === chatEpoch) history.pop();
+    if (err && err.name === 'TimeoutError') {
+      return { error: 'No answer from the service after 60 seconds. This usually means the connection is blocked (VPN, firewall or antivirus), or the model is overloaded.' };
+    }
+    return { error: err && err.message ? err.message : String(err) };
+  }
+});
+
+// ------------------------------------------------------------------ window IPC
+
+ipcMain.on('window:setExpanded', (_e, open) => {
+  expanded = !!open;
+  applyWindowSize();
+});
+
+// While the mouse is over empty space around her, clicks go to whatever is underneath the window.
+// Mouse-move events are still forwarded so the page can tell when the cursor reaches her again.
+ipcMain.on('window:setClickThrough', (_e, through) => {
+  if (!win || win.isDestroyed()) return;
+  if (through) win.setIgnoreMouseEvents(true, { forward: true });
+  else win.setIgnoreMouseEvents(false);
+});
+
+ipcMain.on('window:dragStart', beginDrag);
+ipcMain.on('window:dragMove', dragTo);
+ipcMain.on('window:dragEnd', endDrag);
+
+ipcMain.on('menu:show', () => {
+  if (!win) return;
+  const send = (channel, arg) => () => { if (win) win.webContents.send(channel, arg); };
+  const toggle = (key, after) => (item) => {
+    settings[key] = item.checked;
+    saveSettings();
+    if (after) after(item.checked);
+    pushSettings();
+  };
+  const gestures = [
+    ['Hands on hips', 'hips'], ['Hands behind back', 'back'], ['Hands in front (fidget)', 'front'],
+    ['Brush hair back', 'hair'], ['Swing arms', 'armswing'], ['Pace (hands behind back)', 'pace'], ['Drink a can', 'drink'], ['Tap foot', 'tap'],
+    ['Swing leg', 'legswing'], ['Stop gestures', 'reset']
+  ];
+  Menu.buildFromTemplate([
+    { label: 'Chat', click: send('ui:toggleChat') },
+    { label: 'Settings...', click: send('ui:openSettings') },
+    { type: 'separator' },
+    { label: 'Voice replies', type: 'checkbox', checked: !!settings.voiceEnabled, click: toggle('voiceEnabled') },
+    { label: 'Always on top', type: 'checkbox', checked: !!settings.alwaysOnTop, click: toggle('alwaysOnTop', (v) => win && win.setAlwaysOnTop(v)) },
+    {
+      label: 'Size',
+      submenu: [0.75, 1, 1.25, 1.5, 1.75].map((k) => ({
+        label: Math.round(k * 100) + '%',
+        type: 'radio',
+        checked: Math.abs((Number(settings.modelScale) || 1) - k) < 0.025,
+        click: () => { settings.modelScale = k; saveSettings(); applyWindowSize(); pushSettings(); }
+      }))
+    },
+    ...(sortedDisplays().length > 1 ? [{
+      label: 'Move to monitor',
+      submenu: [
+        { label: 'Next monitor  (Ctrl+Alt+M)', click: nextDisplay },
+        { type: 'separator' },
+        ...sortedDisplays().map((d, i) => ({ label: displayLabel(d, i), click: () => moveToDisplay(d) }))
+      ]
+    }] : []),
+    { label: 'Idle animations', type: 'checkbox', checked: settings.idleGestures !== false, click: toggle('idleGestures') },
+    { label: 'Play gesture', submenu: gestures.map(([label, id]) => ({ label, click: send('ui:gesture', id) })) },
+    { label: 'Open models folder', click: () => { ensureModelsFolder(); shell.openPath(userModelsDir()); } },
+    {
+      label: updater && updater.status().state === 'ready' ? 'Restart to install update' : 'Check for updates...',
+      click: () => {
+        if (!updater) return;
+        if (updater.status().state === 'ready') updater.install();
+        else updater.check({ manual: true, dialogs: true });
+      }
+    },
+    { label: 'Developer tools', click: () => win && win.webContents.openDevTools({ mode: 'detach' }) },
+    { label: 'Clear conversation', click: () => { clearHistory(); if (win) win.webContents.send('ui:cleared'); } },
+    { type: 'separator' },
+    { label: 'Quit', click: () => app.quit() }
+  ]).popup({ window: win });
+});

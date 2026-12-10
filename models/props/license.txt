@@ -1,0 +1,11 @@
+Model Information:
+* title:	Dr Pepper Can
+* source:	https://sketchfab.com/3d-models/dr-pepper-can-a9365fed61d3495e8c5bd3f541dda0d2
+* author:	sui (https://sketchfab.com/jjosh.wwashington)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Dr Pepper Can" (https://sketchfab.com/3d-models/dr-pepper-can-a9365fed61d3495e8c5bd3f541dda0d2) by sui (https://sketchfab.com/jjosh.wwashington) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

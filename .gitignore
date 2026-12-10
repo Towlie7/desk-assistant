@@ -1,0 +1,15 @@
+node_modules/
+dist/
+*.log
+
+# secrets: never commit these
+.env
+*.pem
+*.key
+
+# her models are yours to keep private: most model licenses forbid sharing them
+models/*
+!models/*.txt
+!models/props/
+models/props/*
+!models/props/*.txt

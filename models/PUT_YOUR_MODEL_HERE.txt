@@ -1,0 +1,9 @@
+When you run the program from source (npm start) you can put her model in this folder: a .vrm (from VRoid),
+or a .glb / .gltf (with its .bin and textures folder). The first .vrm found is used, otherwise the first
+.glb or .gltf. With no model here, a simple placeholder blob appears instead.
+
+The installed program looks in a folder in your user data instead (right-click her > Open models folder), so
+updates never touch your model. That folder is checked first; this one is the fallback.
+
+Check your model's license before sharing anything. Many models forbid redistribution, which includes
+uploading a build or a repository that contains them.

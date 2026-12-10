@@ -1,0 +1,8 @@
+Put the can model you want her to drink from in this folder: a .glb, or a .gltf with its .bin and textures folder.
+The app loads the first .glb or .gltf it finds here (a file with "can", "soda" or "pepper" in its name is preferred).
+With nothing here, she drinks from a plain, unbranded can.
+
+Suggested model: "Dr Pepper Can" by crow (@crow.bite) on Sketchfab, licensed CC BY 4.0.
+https://sketchfab.com/3d-models/dr-pepper-can-a9365fed61d3495e8c5bd3f541dda0d2
+CC BY means you must credit the creator: keep the credit line from the README if you share anything that shows it.
+Dr Pepper is a trademark of its owner; this is for personal use on your own desktop.

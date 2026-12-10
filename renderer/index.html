@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Desk Assistant</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "app://local/node_modules/three/build/three.module.js",
+      "three/addons/": "app://local/node_modules/three/examples/jsm/",
+      "three/examples/jsm/": "app://local/node_modules/three/examples/jsm/",
+      "@pixiv/three-vrm": "app://local/node_modules/@pixiv/three-vrm/lib/three-vrm.module.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <section id="chat" hidden>
+      <div id="log"></div>
+      <div id="inputRow">
+        <input id="input" type="text" placeholder="Say something..." autocomplete="off">
+        <button id="sendBtn">Send</button>
+        <button id="gearBtn" class="quiet icon" type="button" title="Settings" aria-label="Settings">&#9881;</button>
+      </div>
+    </section>
+    <div id="stage"></div>
+  </div>
+
+  <section id="settings" hidden>
+    <h2>Settings</h2>
+    <label>AI service
+      <select id="s-provider">
+        <option value="claude">Claude (Anthropic)</option>
+        <option value="gemini">Google Gemini</option>
+        <option value="groq">Groq</option>
+        <option value="ollama">Ollama (on this PC)</option>
+        <option value="aws">Amazon Bedrock (AWS)</option>
+        <option value="custom">Custom (OpenAI-compatible)</option>
+      </select>
+    </label>
+    <label id="s-keyrow">API key
+      <input id="s-key" type="password" placeholder="Paste your key" autocomplete="off">
+      <small id="s-keyhint"></small>
+    </label>
+    <label>Model name
+      <input id="s-model" type="text">
+      <small id="s-modelhint"></small>
+    </label>
+    <label id="s-regionrow">AWS region
+      <input id="s-region" type="text" placeholder="us-east-1" autocomplete="off">
+      <small>Where your Bedrock access lives, for example us-east-1 or eu-central-1.</small>
+    </label>
+    <label id="s-urlrow">Service address (base URL)
+      <input id="s-url" type="text">
+    </label>
+    <label>Personality
+      <textarea id="s-prompt" rows="6"></textarea>
+    </label>
+    <label class="check"><input id="s-voice" type="checkbox"> Speak replies aloud</label>
+    <label>Voice
+      <select id="s-voicename"></select>
+    </label>
+    <label>Pitch
+      <input id="s-pitch" type="range" min="0.6" max="1.6" step="0.05">
+    </label>
+    <label>Speed
+      <input id="s-rate" type="range" min="0.7" max="1.5" step="0.05">
+    </label>
+    <button id="s-testvoice" class="quiet" type="button">Test voice</button>
+    <label class="check"><input id="s-top" type="checkbox"> Keep on top of other windows</label>
+    <label class="check"><input id="s-idle" type="checkbox"> Idle animations (fidgeting, gestures)</label>
+    <label class="check"><input id="s-through" type="checkbox"> Mouse passes through the empty space around her</label>
+    <label>Size
+      <input id="s-scale" type="range" min="0.6" max="1.8" step="0.05">
+      <small id="s-scalehint"></small>
+    </label>
+    <label>Framing
+      <select id="s-framing">
+        <option value="full">Full body</option>
+        <option value="upper">Upper body</option>
+      </select>
+    </label>
+    <label>Turn model (degrees)
+      <input id="s-rot" type="number" step="15">
+      <small>Use 180 if the model shows its back.</small>
+    </label>
+    <label class="check"><input id="s-autoupdate" type="checkbox"> Check for updates automatically</label>
+    <label>GitHub repository for updates
+      <input id="s-repo" type="text" placeholder="yourname/desk-assistant" autocomplete="off" spellcheck="false">
+      <small id="s-version"></small>
+    </label>
+    <div class="row">
+      <button id="s-checkupdate" class="quiet" type="button">Check for updates now</button>
+      <button id="s-installupdate" type="button" hidden>Restart to install</button>
+    </div>
+    <small id="s-updatestatus"></small>
+    <div class="row">
+      <button id="s-openmodels" class="quiet" type="button">Open models folder</button>
+    </div>
+    <div class="row">
+      <button id="s-save">Save settings</button>
+      <button id="s-close" class="quiet">Close</button>
+    </div>
+    <small id="s-status"></small>
+  </section>
+
+  <script type="module" src="renderer.js"></script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+{
+  "name": "desk-assistant",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Animated 3D desktop assistant powered by Claude, Gemini and other AI services",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis",
+    "dist:portable": "electron-builder --win portable",
+    "release": "electron-builder --win nsis --publish always"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.39.0",
+    "@pixiv/three-vrm": "~3.3.0",
+    "electron-updater": "^6.6.2",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "electron": "^45.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.example.deskassistant",
+    "productName": "Desk Assistant",
+    "files": [
+      "main.js",
+      "preload.js",
+      "updater.js",
+      "renderer/**/*"
+    ],
+    "win": { "target": ["nsis"] },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": [
+      { "provider": "github", "owner": "Towlie7", "repo": "desk-assistant" }
+    ]
+  }
+}
