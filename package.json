@@ -1,6 +1,6 @@
 {
   "name": "desk-assistant",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Animated 3D desktop assistant powered by Claude, Gemini and other AI services",
   "main": "main.js",
@@ -27,7 +27,8 @@
       "main.js",
       "preload.js",
       "updater.js",
-      "renderer/**/*"
+      "renderer/**/*",
+      { "from": "node_modules/three/examples/jsm", "to": "node_modules/three/examples/jsm", "filter": ["**/*"] }
     ],
     "win": { "target": ["nsis"] },
     "nsis": {
