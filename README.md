@@ -83,7 +83,11 @@ behind her back, pulling out a can and taking a drink (every few minutes), foot 
 plus breathing, weight shifting, blinking and eye movement. Her movement is deliberately imperfect so she
 doesn't look mechanical: irregular breathing, springy arms that lead with the shoulder and trail with the
 wrist, weight shifts at random moments, eyes that jump slightly and move before her head, glances around
-when your cursor is still, and mouth shapes that vary while she talks. Use right-click > **Play gesture** to
+when your cursor is still (often with a blink as her gaze jumps), and mouth shapes that vary while she talks.
+Her whole body joins in a gesture: her shoulders lift as an arm goes up, she cocks a hip with her hands on her
+hips, stands taller with her hands behind her back, glances down at clasped hands, and tips her head into the
+hand that brushes her hair. Her relaxed standing pose is worked out from her own skeleton and coat, so her arms
+hang close to her sides whatever model you use. Use right-click > **Play gesture** to
 preview any of them, or switch them off with **Idle animations**.
 
 ## The can she drinks from
@@ -115,6 +119,7 @@ Open `renderer/tuning.js`, change a number, save, and restart the app:
 | `GRIP_CURL` | How tightly her fingers wrap around the can (1 = round it; raise for tighter, lower for looser). |
 | `DRINK_TUNE` | Can size, where her lips are (the can's top is brought there), how far she turns and tilts her head, and how the can sits in her hand. Use it if the can looks misplaced. |
 | `HAND_PHYSICS` | Invisible hand colliders for the hair physics. Set to `false` if the hair jitters. |
+| `MAX_FPS` | Most frames per second she is drawn at (60). Keeps fast monitors from redrawing her 120-165 times a second; raise it if you want, lower it to save more power. |
 
 Other settings (personality prompt, framing, turning the model around) are in the Settings panel.
 

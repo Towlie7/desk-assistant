@@ -65,6 +65,11 @@ export const DRINK_TUNE = {
 //   maxMetalness = lower for less mirror-like metal    minRoughness = higher for softer, less glossy highlights
 export const CAN_LOOK = { envIntensity: 1.2, maxMetalness: 0.6, minRoughness: 0.3, brightness: 1.2 };
 
+// Most frames per second she is drawn at. Fast monitors (120 Hz, 144 Hz...) would otherwise redraw her that
+// often all day long; 60 looks just as smooth for her and uses far less of your graphics card.
+// She uses an even share of your monitor's rate (a 144 Hz screen gives 72), so motion stays steady.
+export const MAX_FPS = 60;
+
 // How tightly her fingers close around the can. 1 wraps them round it; raise it (1.2) for a tighter grip,
 // lower it (0.8) for a looser one. If her fingers sink into the can, lower this or raise DRINK_TUNE.gripPalm.
 export const GRIP_CURL = 1;

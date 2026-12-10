@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import * as VRMNS from '@pixiv/three-vrm';
 import { HAIR_TUNE, COAT_PAD, HIPS_HAND_PAD, SWING_BEAT, HAIR_PUSH, HAIR_PUSH_RANGE, HAND_PHYSICS,
-  PACE_RANGE, PACE_HIP_SWING, PACE_STEP_RATE, LIVELINESS, DRINK_EVERY, DRINK_TUNE, CAN_LOOK, GRIP_CURL } from './tuning.js';
+  PACE_RANGE, PACE_HIP_SWING, PACE_STEP_RATE, LIVELINESS, DRINK_EVERY, DRINK_TUNE, CAN_LOOK, GRIP_CURL, MAX_FPS } from './tuning.js';
 const { VRMLoaderPlugin, VRMUtils } = VRMNS;
 
 const $ = (id) => document.getElementById(id);
@@ -98,7 +98,9 @@ function setupModel(root, clips) {
   root.position.set(-center.x * s, -center.y * s, -center.z * s);
   pivot.add(root);
 
-  if (vrm) { relaxPose(); setupLegs(); setupGestures(); setupHandColliders(); setupHairPush(); setupProp(); if (vrm.lookAt) vrm.lookAt.target = gaze; }
+  if (vrm) {
+    for (const b of VRMNS.VRMHumanBoneList) bones[b] = vrm.humanoid.getNormalizedBoneNode(b);   // looked up once, used every frame
+    relaxPose(); setupLegs(); setupGestures(); setupHandColliders(); setupHairPush(); setupProp(); if (vrm.lookAt) vrm.lookAt.target = gaze; }
   root.traverse((o) => {
     if (!vrm && o.isBone && !headBone && /head/i.test(o.name) && !/end|top|tip/i.test(o.name)) {
       headBone = o;
@@ -215,16 +217,17 @@ function setupHairPush() {
   }
 }
 
+// Positions come from the world matrices of the last frame drawn (one frame old is plenty here), which is far
+// cheaper than getWorldPosition: that walks up the whole bone chain again for every one of the hair joints.
 const _jp = new THREE.Vector3(), _hp = new THREE.Vector3(), _mp = new THREE.Vector3(), _dir = new THREE.Vector3();
 function pushHair(dt) {
   if (!HAIR_PUSH || !hairJoints.length || dt <= 0) return;
-  const n = (b) => vrm.humanoid.getNormalizedBoneNode(b);
   for (const side of ['left', 'right']) {
-    const hand = n(side + 'Hand'), knuckle = n(side + 'MiddleProximal');
+    const hand = bones[side + 'Hand'], knuckle = bones[side + 'MiddleProximal'];
     const hpush = handPush[side];
     if (!hand) { hpush.ok = false; continue; }
-    hand.getWorldPosition(_hp);
-    if (knuckle) { knuckle.getWorldPosition(_mp); _hp.add(_mp).multiplyScalar(0.5); }
+    _hp.setFromMatrixPosition(hand.matrixWorld);
+    if (knuckle) { _mp.setFromMatrixPosition(knuckle.matrixWorld); _hp.add(_mp).multiplyScalar(0.5); }
     if (hpush.ok) {
       _dir.copy(_hp).sub(hpush.pos).divideScalar(dt);                 // velocity
       hpush.vel.lerp(_dir, 0.35);                                      // smoothed
@@ -234,7 +237,7 @@ function pushHair(dt) {
   }
   let active = false;
   for (const h of hairJoints) {
-    h.joint.bone.getWorldPosition(_jp);
+    _jp.setFromMatrixPosition(h.joint.bone.matrixWorld);
     let best = 0, bestSide = null;
     for (const side of ['left', 'right']) {
       const hp = handPush[side];
@@ -349,6 +352,20 @@ function setupGestures() {
       lo.rotation.set(0, 0.8, 0);
       const p1 = hand.getWorldPosition(new V3());
       gestureData.elbowSign[side] = p1.sub(p0).dot(F) > 0 ? 1 : -1;
+      // Which way of turning the upper arm swings the hand forward (for the arm swing)?
+      lo.rotation.set(0, 0, 0);
+      up.rotation.set(0.3, 0, armPose[side].sign * 1.3);
+      const p2 = hand.getWorldPosition(new V3());
+      gestureData.fwdSign[side] = p2.sub(p0).dot(F) > 0 ? 1 : -1;
+      up.rotation.set(0, 0, armPose[side].sign * 1.3);
+      // Which way of turning the shoulder (collarbone) lifts it? Shoulders rise as an arm goes up.
+      const sh = n(side + 'Shoulder');
+      if (sh) {
+        const y0 = wp(side + 'UpperArm').y;
+        sh.rotation.set(0, 0, 0.1);
+        gestureData.shrugSign[side] = wp(side + 'UpperArm').y > y0 ? 1 : -1;
+        sh.rotation.set(0, 0, 0);
+      }
     }
 
     // Which way lifts the toes? (for foot tapping)
@@ -423,6 +440,9 @@ function setupGestures() {
     const solveArm = (side, target, o = {}) => {
       const s = armPose[side].sign, es = gestureData.elbowSign[side];
       const up = n(side + 'UpperArm'), lo = n(side + 'LowerArm'), hand = n(side + 'Hand');
+      // Solve with the shoulder already lifted as it will be in the pose, so the hand still lands on target.
+      const shB = n(side + 'Shoulder'), shrug = o.shrug || 0;
+      if (shB) shB.rotation.set(0, 0, gestureData.shrugSign[side] * shrug);
       const tipNode = n(side + 'MiddleDistal') || n(side + 'MiddleIntermediate');
       const midP = n(side + 'MiddleProximal'), idxP = n(side + 'IndexProximal'), litP = n(side + 'LittleProximal');
       const shoulderY = wp(side + 'UpperArm').y;
@@ -500,10 +520,13 @@ function setupGestures() {
       up.rotation.set(0, 0, s * 1.3);
       lo.rotation.set(0, 0, 0);
       hand.rotation.set(0, 0, 0);
+      if (shB) shB.rotation.set(0, 0, 0);
+      res.p.shrug = shB ? shrug : 0;
       return res;
     };
 
-    const poses = { hips: {}, back: {}, front: {}, hairA: {}, hairB: {}, hairC: {}, drinkPocket: {}, drinkHold: {}, drinkSipA: {}, drinkSipB: {} };
+    const poses = { rest: {}, hips: {}, back: {}, front: {}, hairA: {}, hairB: {}, hairC: {}, drinkPocket: {}, drinkHold: {}, drinkSipA: {}, drinkSipB: {} };
+    const restMiss = {};
     const report = [];
     for (const side of ['left', 'right']) {
       const out = side === 'left' ? lat : lat.clone().negate();
@@ -527,16 +550,25 @@ function setupGestures() {
         dir: U.clone().multiplyScalar(-0.85).addScaledVector(out, -0.25).normalize(),
         palm: F.clone()
       };
-      const hairBase = { minElbowOut: halfSh * 1.0, elbowMin: 1.4, elbowMaxY: 0.05, wrist: true };
+      const hairBase = { minElbowOut: halfSh * 1.0, elbowMin: 1.4, elbowMaxY: 0.05, wrist: true, shrug: 0.13 };
+      // Standing at rest: arms hanging close to the coat with soft elbows, fingers down and palms toward her thighs.
+      const shoulderP = wp(side + 'UpperArm');
+      const armLen = shoulderP.distanceTo(wp(side + 'LowerArm')) + wp(side + 'LowerArm').distanceTo(wp(side + 'Hand'));
+      const restT = at(hipsP, rw + 0.015, shoulderP.y - armLen * 0.95 - hipsP.y, 0.015);
+      const restOrient = {
+        dir: U.clone().multiplyScalar(-0.97).addScaledVector(F, 0.12).normalize(),
+        palm: out.clone().multiplyScalar(-0.9).addScaledVector(F, -0.3).normalize()
+      };
       const jobs = {
-        hips: [hipsT, { minElbowOut: halfSh * 1.4, wrist: true, handPad: HIPS_HAND_PAD, orient: hipsOrient }],
+        rest: [restT, { elbowMin: 0.12, elbowDrop: 0.85, wrist: true, handWeight: 0.5, handPad: 1.04, orient: restOrient }],
+        hips: [hipsT, { minElbowOut: halfSh * 1.4, wrist: true, handPad: HIPS_HAND_PAD, orient: hipsOrient, shrug: 0.04 }],
         // Hands hanging low behind her, loosely together, with the arms relaxed: the elbows hang almost straight
         // down close to her sides (not out or up) and only a little behind her.
         back: [at(hipsP, 0.03, torso * 0.08, -(rdB + 0.015)), {
           minElbowOut: halfSh * 0.9, maxElbowOut: halfSh * 1.1, maxElbowFront: 0, minElbowFront: -0.07,
-          elbowMin: 0.2, elbowDrop: 0.9, wrist: true, orient: backOrient
+          elbowMin: 0.2, elbowDrop: 0.9, wrist: true, orient: backOrient, shrug: -0.03   // shoulders drawn down and back
         }],
-        front: [at(hipsP, 0.085, torso * 0.65, rdF + 0.07), { minElbowOut: halfSh * 0.95 }],
+        front: [at(hipsP, 0.085, torso * 0.65, rdF + 0.07), { minElbowOut: halfSh * 0.95, shrug: 0.02 }],
         hairA: [hairAT, { ...hairBase, orient: mk(-0.3, 0.8, -0.5, -0.7) }],  // fingers up, palm turned back toward the hair
         hairC: [hairCT, { ...hairBase, orient: mk(-0.5, 0.6, -1, 0) }],
         hairB: [hairBT, { ...hairBase, orient: mk(-0.8, 0.4, -1, 0) }]        // fingers back, palm on the head
@@ -556,15 +588,19 @@ function setupGestures() {
         const sip = (can, extra) => grip
           ? [mouth, { ...sipOpts, ...extra, canUp: can, rim: mouth, handWeight: 0.05 }]
           : [mouth.clone().addScaledVector(can, -0.10).addScaledVector(out, 0.02), { ...sipOpts, ...extra, canUp: can }];
-        jobs.drinkSipA = sip(canA, { elbowMaxY: -0.04 });
-        jobs.drinkSipB = sip(canB, { elbowMaxY: 0.02 });
+        jobs.drinkSipA = sip(canA, { elbowMaxY: -0.04, shrug: 0.05 });
+        jobs.drinkSipB = sip(canB, { elbowMaxY: 0.02, shrug: 0.08 });
       }
       for (const [name, args] of Object.entries(jobs)) {
         const res = solveArm(side, args[0], args[1]);
         poses[name][side] = res.p;
-        report.push(name + '/' + side + ' miss=' + Math.sqrt(res.cost / 400).toFixed(3));
+        const miss = Math.sqrt(res.cost / 400);
+        if (name === 'rest') restMiss[side] = miss;
+        report.push(name + '/' + side + ' miss=' + miss.toFixed(3));
       }
     }
+    // An odd model can leave the rest pose unreachable: fall back to the plain lowered arms then.
+    for (const side of ['left', 'right']) if (!(restMiss[side] < 0.12)) delete poses.rest[side];
     gestureData.poses = poses;
     gestureData.ready = true;
     console.log('[gestures] ready:', report.join(', '));
@@ -584,7 +620,13 @@ async function loadModel() {
       url,
       (gltf) => {
         vrm = gltf.userData.vrm || null;
-        if (vrm) VRMUtils.removeUnnecessaryVertices(gltf.scene);
+        if (vrm) {
+          VRMUtils.removeUnnecessaryVertices(gltf.scene);
+          // One shared skeleton instead of one per mesh, and expressions merged into fewer morphs:
+          // the same look, with much less work per frame.
+          VRMUtils.combineSkeletons(gltf.scene);
+          VRMUtils.combineMorphs(vrm);
+        }
         setupModel(vrm ? vrm.scene : gltf.scene, gltf.animations);
         resolve(true);
       },
@@ -605,6 +647,7 @@ function setMorph(regex, value) {
 const BLINK = /blink|まばたき/i;
 const MOUTH = /^(aa?|mouth_?open|jaw_?open|あ|v_aa)$/i;
 let nextBlink = 2, blinkEnd = 0, blinkStart = -1, blinkLen = 0.18;
+const bones = {};   // her normalized humanoid bones by name (hips, leftHand...), filled in when the model loads
 const armPose = {}; // per-side direction found in relaxPose
 const legRig = {};  // leg bones and lengths, set up once the model loads
 let hipsBaseY = 0;
@@ -612,11 +655,18 @@ const gaze = new THREE.Object3D(); // where her eyes look
 scene.add(gaze);
 
 // ---- idle gestures: hands on hips, brushing hair, fidgeting, foot tapping...
-const gestureData = { ready: false, poses: {}, elbowSign: { left: 1, right: 1 }, toeSign: { left: 1, right: 1 } };
+const gestureData = { ready: false, poses: {}, elbowSign: { left: 1, right: 1 }, toeSign: { left: 1, right: 1 },
+  fwdSign: { left: 1, right: 1 }, shrugSign: { left: 0, right: 0 } };
 const fingerRig = { left: [], right: [] };
 const armCur = {};                                   // smoothed arm pose per side
-const NEUTRAL = { fwd: 0, twist: 0, lower: 1.3, elbow: 0.18, curl: 1, grip: 0, wx: 0, wy: 0, wz: 0 };
-const PKEYS = ['fwd', 'twist', 'lower', 'elbow', 'curl', 'grip', 'wx', 'wy', 'wz'];
+const NEUTRAL = { fwd: 0, twist: 0, lower: 1.3, elbow: 0.18, curl: 1, grip: 0, wx: 0, wy: 0, wz: 0, shrug: 0 };
+const PKEYS = ['fwd', 'twist', 'lower', 'elbow', 'curl', 'grip', 'wx', 'wy', 'wz', 'shrug'];
+
+// Her relaxed standing pose for one arm: solved from her skeleton when possible (see setupGestures).
+function restPose(side) {
+  const p = gestureData.poses.rest && gestureData.poses.rest[side];
+  return { ...NEUTRAL, ...p, curl: 1, grip: 0 };
+}
 const armCh = { name: 'none', until: 0, t0: 0, side: 'left', manual: false };
 const legCh = { name: 'none', until: 0, t0: 0, side: 'left', manual: false };
 let legW = 0, shiftEff = 0, wigAmp = 0.06, swingAmp = 0;
@@ -650,6 +700,7 @@ let propBaseScale = 1;        // its full-size scale
 let propVis = 0;              // 0 = hidden, 1 = fully shown (eases between)
 let drinkHead = 0, drinkEyes = 0, drinkSmile = 0, drinkTurn = 0, drinkTilt = 0;
 let lastDrinkAt = 0;
+let drinkNow = null;          // this frame's point in the drink timeline (worked out once per frame)
 
 // How far one finger joint bends: loosely curled normally, and wrapped round the can as `gripAmount` goes to 1.
 function fingerAngle(loose, wrap, gripAmount) {
@@ -812,7 +863,7 @@ const DRINK_CURL = { Pocket: 1.8, Hold: 2.2, SipA: 2.2, SipB: 2.2 };   // loose 
 const DRINK_GRIP = { Pocket: 0.6, Hold: 1, SipA: 1, SipB: 1 };          // how fully her fingers wrap round the can
 
 function drinkPose(name) {
-  if (name === 'neutral') return { ...NEUTRAL };
+  if (name === 'neutral') return restPose('right');
   const p = gestureData.poses['drink' + name];
   return { ...NEUTRAL, ...(p && p.right), curl: DRINK_CURL[name], grip: DRINK_GRIP[name] };
 }
@@ -871,12 +922,38 @@ function springStep(s, target, dt, omega, zeta) {
 }
 
 // Shoulders lead, elbows follow, wrists and fingers trail behind.
-const ARM_OMEGA = { fwd: 5, twist: 4.5, lower: 5, elbow: 6, curl: 3.5, grip: 5, wx: 3.5, wy: 3.5, wz: 3.5 };
+const ARM_OMEGA = { fwd: 5, twist: 4.5, lower: 5, elbow: 6, curl: 3.5, grip: 5, wx: 3.5, wy: 3.5, wz: 3.5, shrug: 4 };
 const armSpr = {};
 const headSpr = { x: { x: 0, v: 0 }, y: { x: 0, v: 0 } };
 const shiftSpr = { x: 0, v: 0 };
 let breathPhase = 0;
 let mouthAmp = 0;
+
+// Her whole body takes part in a gesture, not just the arm: chest up with hands on hips, chest out and chin up
+// with hands behind her back, a slight forward curl and a glance down at clasped hands, the head tipping into
+// the hand that brushes her hair. Values in radians; positive lean = chest up and back, positive headX = chin up,
+// positive headZ = head towards her left shoulder, positive headY = turned to her left.
+const posture = { lean: { x: 0, v: 0 }, headX: { x: 0, v: 0 }, headZ: { x: 0, v: 0 }, headY: { x: 0, v: 0 } };
+const smoothstep = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+function postureTarget(t) {
+  const o = { lean: 0, headX: 0, headZ: 0, headY: 0 };
+  const toHand = armCh.side === 'left' ? 1 : -1;        // head tilt / turn towards the side doing the gesture
+  switch (armCh.name) {
+    case 'hips': o.lean = 0.05; o.headZ = 0.035 * Math.sign(stance.target || 1); break;   // tilted against the cocked hip
+    case 'back': o.lean = 0.06; o.headX = 0.03; break;
+    case 'front': o.lean = -0.035; o.headX = -0.06; break;
+    case 'hair': {
+      const k = t - armCh.t0;
+      const on = smoothstep(0.5, 1.3, k) * (1 - smoothstep(2.5, 3.6, k));
+      o.headZ = 0.09 * toHand * on;          // tips into the hand...
+      o.headY = -0.05 * toHand * on;         // ...turning slightly away, to let the hair fall back
+      o.headX = 0.04 * on;
+      o.lean = 0.02 * on;
+      break;
+    }
+  }
+  return o;
+}
 
 // She holds a stance for a while, then shifts her weight, instead of swaying non-stop.
 const stance = { target: 0, next: 0 };
@@ -893,8 +970,12 @@ function updateAttention(t, dt) {
   const following = t - attention.lastCursorAt < 4;
   if (!following && t > attention.next) {
     const atYou = Math.random() < 0.3;               // now and then she looks straight at you
-    attention.wx = atYou ? 0 : between(-0.5, 0.5);
-    attention.wy = atYou ? 0.05 : between(-0.25, 0.2);
+    const wx = atYou ? 0 : between(-0.5, 0.5), wy = atYou ? 0.05 : between(-0.25, 0.2);
+    // People usually blink as their gaze jumps somewhere new, so a big glance often comes with a blink.
+    const jump = Math.hypot(wx - attention.wx, wy - attention.wy);
+    if (jump > 0.35 && Math.random() < 0.7 && t - blinkStart > 0.6) nextBlink = Math.min(nextBlink, t + 0.03);
+    attention.wx = wx;
+    attention.wy = wy;
     attention.next = t + between(1.5, 4);
   }
   const aimX = following ? lookTarget.x : attention.wx;
@@ -1022,8 +1103,8 @@ function playGesture(name) {
 window.api.on('ui:gesture', playGesture);
 
 function armTarget(side, t) {
-  const base = { ...NEUTRAL };
-  if (!gestureData.ready) { base.elbow = 0; return base; }
+  if (!gestureData.ready) return { ...NEUTRAL, elbow: 0 };
+  const base = restPose(side);
   const P = gestureData.poses;
   const ph = side === 'left' ? 0 : Math.PI;
   switch (armCh.name) {
@@ -1043,17 +1124,20 @@ function armTarget(side, t) {
       return p;
     }
     case 'drink':
-      return side === 'right' ? drinkTimeline(t - armCh.t0).pose : base;   // the right hand does the drinking
+      return side === 'right' && drinkNow ? drinkNow.pose : base;   // the right hand does the drinking
     case 'armswing': {
-      // Playful, kid-like swing: both arms swing together, big and slightly bouncy, the arms lift a little
-      // on the forward swing, the elbows bend, and the wrists flop loosely behind.
+      // Playful, kid-like swing: both arms swing together from her relaxed pose, forward and back close to
+      // her sides (further forward than back, so the hands clear the coat), the elbows bend on the way up,
+      // the shoulders lift a touch at the top, and the wrists flop loosely behind.
       const lag = side === 'left' ? 0 : 0.35;                  // the right arm trails a touch
       const beat = t * SWING_BEAT - lag;
       const swing = Math.sin(beat) + 0.25 * Math.sin(beat * 2 + 0.6);
-      base.fwd = 0.6 * swing * swingAmp;
-      base.lower = 1.3 - 0.15 * Math.max(0, swing) * swingAmp;
-      base.elbow = 0.25 + 0.3 * Math.max(0, swing) * swingAmp;
-      base.wy = 0.35 * Math.sin(beat - 1.0) * swingAmp;
+      const ahead = Math.max(0, swing);
+      base.fwd += gestureData.fwdSign[side] * (swing > 0 ? 0.5 : 0.28) * swing * swingAmp;
+      base.lower -= 0.05 * ahead * swingAmp;
+      base.elbow += 0.3 * ahead * swingAmp;
+      base.wy += 0.35 * Math.sin(beat - 1.0) * swingAmp;
+      base.shrug += 0.04 * ahead * swingAmp;
       base.curl = 0.75;
       return base;
     }
@@ -1064,11 +1148,15 @@ function armTarget(side, t) {
       const B = { ...NEUTRAL, ...P.hairB[side], curl: 0.35 };
       const k = t - armCh.t0;
       if (k < 1.0) return lerpP(base, A, ease(k));            // raise the hand to the front of the temple
-      if (k < 1.4) return A;
-      if (k < 1.9) return lerpP(A, C, (k - 1.4) / 0.5);       // sweep back over the side of the head...
-      if (k < 2.4) return lerpP(C, B, (k - 1.9) / 0.5);       // ...and past the ear
-      if (k < 2.8) return B;
-      if (k < 4.1) return lerpP(B, base, ease((k - 2.8) / 1.3));
+      if (k < 1.3) return A;
+      if (k < 2.3) {
+        // One smooth, curved sweep back over the side of the head and past the ear (a curve through A, C
+        // and B), slow at the start and end and quickest in the middle, rather than three straight pieces.
+        const u = ease((k - 1.3) / 1.0);
+        return lerpP(lerpP(A, C, u), lerpP(C, B, u), u);
+      }
+      if (k < 2.6) return B;                                  // the hand lingers behind the ear...
+      if (k < 3.9) return lerpP(B, base, ease((k - 2.6) / 1.3));   // ...then drops back down
       return base;
     }
     default: return base;
@@ -1118,8 +1206,18 @@ document.addEventListener('mousemove', (e) => {
 document.documentElement.addEventListener('mouseleave', () => { hover.dirty = false; setThrough(settings.clickThrough !== false); });
 // </hover>
 
-function frame() {
+// Frame cap (MAX_FPS in tuning.js). Drawing every Nth screen refresh keeps the motion evenly spaced, which
+// looks smoother than skipping refreshes irregularly. The refresh rate is measured, since monitors differ.
+let rafLast = 0, rafCount = 0, rafInterval = 1000 / 60;
+
+function frame(now = 0) {
   requestAnimationFrame(frame);
+  const gap = now - rafLast;
+  rafLast = now;
+  if (gap > 0 && gap < 50) rafInterval += (gap - rafInterval) * 0.05;
+  const every = Math.max(1, Math.round(1000 / MAX_FPS / rafInterval));
+  if (++rafCount % every) return;
+
   const dt = Math.min(clock.getDelta(), 0.1);   // cap, so a stalled frame can never blow up the physics
   const t = clock.elapsedTime;
   updateAttention(t, dt);
@@ -1133,16 +1231,14 @@ function frame() {
   pivot.rotation.y = THREE.MathUtils.degToRad(settings.modelRotation || 0)
     + (vrm ? look.x * 0.06 : Math.sin(t * 0.7) * 0.05 + look.x * 0.2)
     + pace.yaw * paceW;
-  tilt += ((state === 'thinking' ? 0.07 : 0) - tilt) * 0.1;
+  tilt += ((state === 'thinking' ? 0.07 : 0) - tilt) * (1 - Math.exp(-dt * 6));
   pivot.rotation.z = tilt;
 
   if (vrm) {
-    const h = vrm.humanoid;
-    const n = (b) => h.getNormalizedBoneNode(b);
     breathPhase += dt * (1.45 + 0.25 * wobble(t * 0.3, 20));      // breathing is never perfectly regular
     const breath = Math.sin(breathPhase) * (1 + 0.3 * wobble(t * 0.2, 21));
     runGestures(t);
-    const dr = armCh.name === 'drink' && gestureData.ready ? drinkTimeline(t - armCh.t0) : null;
+    const dr = drinkNow = armCh.name === 'drink' && gestureData.ready ? drinkTimeline(t - armCh.t0) : null;
     drinkHead += ((dr ? dr.head : 0) - drinkHead) * (1 - Math.exp(-dt * 6));
     drinkEyes += ((dr ? dr.eyes : 0) - drinkEyes) * (1 - Math.exp(-dt * 8));
     drinkSmile += ((dr ? dr.smile : 0) - drinkSmile) * (1 - Math.exp(-dt * 5));
@@ -1155,26 +1251,33 @@ function frame() {
     const sway = Math.sin(t * SWING_BEAT * 0.5) * swingAmp;        // hips and shoulders rock side to side
     // Weight shift: she holds a stance, then shifts at a random moment; locked to one side during a leg gesture.
     legW += ((legCh.name !== 'none' ? 1 : 0) - legW) * (1 - Math.exp(-dt * 2));
-    if (t > stance.next) nextStance(t);
-    const shiftTarget = legCh.name !== 'none' ? (legCh.side === 'left' ? -1 : 1) : stance.target;
+    if (t > stance.next && armCh.name !== 'hips') nextStance(t);
+    // With hands on hips she settles fully onto one leg, cocking the other hip.
+    const shiftTarget = legCh.name !== 'none' ? (legCh.side === 'left' ? -1 : 1)
+      : armCh.name === 'hips' ? Math.sign(stance.target || 1) : stance.target;
     shiftEff = springStep(shiftSpr, shiftTarget, dt, 2.4, 0.9);
     const shift = shiftEff;
+    const pt = postureTarget(t);
+    const lean = springStep(posture.lean, pt.lean, dt, 3, 0.9);
+    const postHX = springStep(posture.headX, pt.headX, dt, 3.5, 0.85);
+    const postHZ = springStep(posture.headZ, pt.headZ, dt, 3.5, 0.85);
+    const postHY = springStep(posture.headY, pt.headY, dt, 3.5, 0.85);
     mouthAmp += ((talking ? 1 : 0) - mouthAmp) * (1 - Math.exp(-dt * 14));   // eases into and out of speaking
     const nod = mouthAmp * wobble(t * 2.3, 40) * 0.05;
 
     // Torso: breathing plus a gentle weight shift, so she is never perfectly symmetrical.
-    const hips = n('hips'), spine = n('spine'), chest = n('chest'), neck = n('neck'), head = n('head');
+    const { hips, spine, chest, neck, head } = bones;
     const hipsYaw = shift * 0.02 + sway * 0.07 - 0.08 * paceAmpW * Math.sin(pace.phase) + wobble(t * 0.4, 5) * 0.012;
     const hipsRoll = -shift * 0.025 + sway * 0.035 + 0.035 * paceAmpW * Math.cos(pace.phase) + wobble(t * 0.45, 6) * 0.008;
     if (hips) hips.rotation.set(0, hipsYaw, hipsRoll);
     if (spine) {
       spine.rotation.set(
-        breath * 0.01 - 0.07 * paceW + wobble(t * 0.6, 7) * 0.008,
+        breath * 0.01 - 0.07 * paceW + lean * 0.6 + wobble(t * 0.6, 7) * 0.008,
         -shift * 0.015 + 0.06 * paceAmpW * Math.sin(pace.phase) + wobble(t * 0.5, 8) * 0.01,
         shift * 0.02 + wobble(t * 0.55, 9) * 0.008
       );
     }
-    if (chest) chest.rotation.set(breath * 0.015 + wobble(t * 0.65, 10) * 0.008, 0, shift * 0.01 + wobble(t * 0.7, 14) * 0.006);
+    if (chest) chest.rotation.set(breath * 0.015 + lean * 0.5 + wobble(t * 0.65, 10) * 0.008, 0, shift * 0.01 + wobble(t * 0.7, 14) * 0.006);
 
     // Legs: a relaxed stance instead of two straight pillars. One leg carries the weight
     // (nearly straight) while the other rests with a soft knee, and they swap slowly.
@@ -1224,32 +1327,32 @@ function frame() {
     if (neck) neck.rotation.set(-look.y * 0.1 * lw + wobble(t * 0.9, 11) * 0.015, look.x * 0.15 * lw, wobble(t * 0.8, 12) * 0.012);
     if (head) {
       head.rotation.set(
-        -look.y * 0.15 * lw - 0.12 * paceW + drinkHead + wobble(t * 0.9, 1) * 0.025 + nod + 0.02 * paceAmpW * Math.sin(2 * pace.phase),   // dips a little while pacing
-        look.x * 0.25 * lw + wobble(t * 0.8, 2) * 0.04 - drinkTurn * DRINK_TUNE.headTurn,   // turns towards her right to drink
-        wobble(t * 0.7, 3) * 0.03 + (state === 'thinking' ? 0.08 : 0) + sway * 0.08 - drinkTilt * DRINK_TUNE.headTilt // head tilts with the sway; towards her right shoulder to drink
+        -look.y * 0.15 * lw - 0.12 * paceW + drinkHead + postHX + wobble(t * 0.9, 1) * 0.025 + nod + 0.02 * paceAmpW * Math.sin(2 * pace.phase),   // dips a little while pacing
+        look.x * 0.25 * lw + postHY + wobble(t * 0.8, 2) * 0.04 - drinkTurn * DRINK_TUNE.headTurn,   // turns towards her right to drink
+        wobble(t * 0.7, 3) * 0.03 + (state === 'thinking' ? 0.08 : 0) + sway * 0.08 + postHZ - drinkTilt * DRINK_TUNE.headTilt // head tilts with the sway; towards her right shoulder to drink
       );
     }
 
     // Arms: smoothly follow whichever gesture is playing (or the relaxed neutral pose),
     // with a tiny sway from the breathing on top.
-    wigAmp += ((armCh.name === 'front' ? 0.2 : 0.06) - wigAmp) * 0.05;
+    wigAmp += ((armCh.name === 'front' ? 0.2 : 0.06) - wigAmp) * (1 - Math.exp(-dt * 3));
     for (const side of ['left', 'right']) {
       const pose = armPose[side];
       if (!pose) continue;
       const s = pose.sign;
       const es = gestureData.elbowSign[side];
       const ph = side === 'left' ? 0 : 1.2;
-      const sh = n(side + 'Shoulder'), up = n(side + 'UpperArm'), lo = n(side + 'LowerArm');
+      const sh = bones[side + 'Shoulder'], up = bones[side + 'UpperArm'], lo = bones[side + 'LowerArm'];
       const sd = side === 'left' ? 0 : 5;
       const cur = armCur[side] || (armCur[side] = { ...NEUTRAL });
       const sp = armSpr[side] || (armSpr[side] = Object.fromEntries(PKEYS.map((key) => [key, { x: NEUTRAL[key], v: 0 }])));
       const tgt = armTarget(side, t);
       const quick = armCh.name === 'hair' ? 2.2 : armCh.name === 'armswing' ? 3 : armCh.name === 'drink' ? 2 : 1;   // keyframed gestures chase faster
       for (const key of PKEYS) cur[key] = springStep(sp[key], tgt[key] ?? cur[key], dt, ARM_OMEGA[key] * quick, 0.72);
-      if (sh) sh.rotation.z = -s * (0.5 + 0.5 * breath) * 0.02;
+      if (sh) sh.rotation.z = (gestureData.shrugSign[side] || -s) * (cur.shrug + (0.5 + 0.5 * breath) * 0.012);   // lifts with the arm, and a little on each breath in
       if (up) up.rotation.set(cur.fwd + wobble(t * 0.8, 13 + sd) * 0.02, cur.twist, s * cur.lower + s * (Math.sin(breathPhase + ph) * 0.012 + shift * 0.01 + wobble(t * 0.7, 15 + sd) * 0.015));
       if (lo) lo.rotation.set(0, es * (cur.elbow + wobble(t * 0.9, 16 + sd) * 0.03), 0);
-      const hd = n(side + 'Hand');
+      const hd = bones[side + 'Hand'];
       if (hd) hd.rotation.set(cur.wx, cur.wy, cur.wz);
       for (const f of fingerRig[side]) {
         const wiggle = wigAmp * Math.sin(t * 2.5 + f.idx * 0.9 + ph) + 0.05 * wobble(t * 0.8, 20 + f.idx + sd);   // fingers are never quite still
@@ -1309,7 +1412,6 @@ applyScale(settings.effectiveScale || 1);
 resize();
 await loadModel();
 frame();
-
 // ---------------------------------------------------------------- dragging / clicking
 stage.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
@@ -1388,7 +1490,7 @@ function speak(text) {
   u.pitch = Number(settings.voicePitch) || 1.1;
   u.rate = Number(settings.voiceRate) || 1.05;
   u.onstart = () => { if (currentUtterance === u) state = 'talking'; };
-  u.onend = u.onerror = () => { if (currentUtterance === u) state = 'idle'; };
+  u.onend = u.onerror = () => { if (currentUtterance === u && !busy) state = 'idle'; };   // not if she is already thinking about the next message
   speechSynthesis.speak(u);
 }
 
