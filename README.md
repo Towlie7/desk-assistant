@@ -128,6 +128,7 @@ Other settings (personality prompt, framing, turning the model around) are in th
       renderer.js      3D avatar, animation, gestures, chat UI
       tuning.js        Numbers you are likely to tweak
     updater.js         Checks GitHub for new versions and installs them
+    scripts/release.js Builds the installer and uploads it to a draft GitHub release (npm run release)
     models/            Her model, when running from source (installed copies use a folder in your user data)
 
 ## Build an .exe
@@ -165,15 +166,16 @@ six hours) or when you ask: right-click her > **Check for updates...**, or **Set
 
 1. Raise `version` in `package.json` (for example `0.3.0` to `0.3.1`). Updates are only offered when the version
    on GitHub is higher than the one running.
-2. Make a GitHub access token that may write to the repository's contents (GitHub > Settings > Developer
-   settings > Personal access tokens). Keep it secret and never put it in a file in the project.
-3. In PowerShell:
+2. Sign in to the GitHub CLI once (`gh auth login --hostname github.com --git-protocol https --web`). The release
+   script borrows that login, so you never need to make or paste a token. (Setting `$env:GH_TOKEN` also works.)
+3. Commit your changes, then in PowerShell:
 
-       $env:GH_TOKEN = "your-token-here"
        npm run release
 
-   This builds the installer and uploads it, with the files the updater needs (`latest.yml` and the
-   `.blockmap`), as a **draft** release.
+   This creates a **draft** release for the version, builds the installer and uploads it with the files the updater
+   needs (`latest.yml` and the `.blockmap`), then checks all three arrived. It stops with a message if that version
+   is already published (raise the version first) or if duplicate drafts exist. Running it again for the same
+   unpublished version replaces the draft's files.
 4. Open the draft on GitHub, add release notes if you like, and press **Publish release**. Drafts are invisible
    to the updater until you publish them.
 
