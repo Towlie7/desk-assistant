@@ -20,7 +20,8 @@ const PRIVATE = process.argv.includes('--private');
 const publicGh = (pkg.build.publish || []).find(p => p.provider === 'github');
 const gh = publicGh && PRIVATE ? { ...publicGh, repo: `${publicGh.repo}-private`, private: true } : publicGh;
 const tag = `v${pkg.version}`;
-const NEEDED = [`Desk-Assistant-Setup-${pkg.version}.exe`, `Desk-Assistant-Setup-${pkg.version}.exe.blockmap`, 'latest.yml'];
+const SETUP = `${pkg.build.productName.replace(/ /g, '-')}-Setup-${pkg.version}.exe`;   // as GitHub names the upload
+const NEEDED = [SETUP, `${SETUP}.blockmap`, 'latest.yml'];
 
 function fail(msg) {
   console.error(`\nRelease stopped: ${msg}\n`);

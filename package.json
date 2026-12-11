@@ -24,7 +24,7 @@
   },
   "build": {
     "appId": "com.example.deskassistant",
-    "productName": "Desk Assistant",
+    "productName": "Project Makise",
     "files": [
       "main.js",
       "preload.js",
@@ -50,7 +50,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": false,
       "createStartMenuShortcut": true,
-      "shortcutName": "Desk Assistant",
+      "shortcutName": "Project Makise",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "installerSidebar": "build/installerSidebar.bmp",

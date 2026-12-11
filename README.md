@@ -1,7 +1,10 @@
-# Desk Assistant
+# Project Makise
 
 A transparent, always-on-top 3D avatar that lives on your Windows desktop and chats with you,
 powered by Claude, Google Gemini, Groq, Ollama (local) or any OpenAI-compatible service.
+
+(It used to be called Desk Assistant. The repositories, the `desk-assistant` package name and the settings folder
+in `%APPDATA%\desk-assistant` keep the old name, so updates and your settings carry straight over.)
 
 ## Setup (Windows)
 
@@ -170,8 +173,8 @@ Other settings (personality prompt, framing, turning the model around) are in th
 
     npm run dist
 
-This makes an installer in the `dist` folder (`Desk Assistant Setup x.y.z.exe`). It walks you through: a welcome
-page, who to install for and where, then a finish page with **Start Desk Assistant now** and **Create a desktop
+This makes an installer in the `dist` folder (`Project Makise Setup x.y.z.exe`). It walks you through: a welcome
+page, who to install for and where, then a finish page with **Start Project Makise now** and **Create a desktop
 shortcut** (both ticked; untick either). Uninstalling removes the shortcut too. Updates install silently and leave
 your shortcuts as they are. The icon and installer art are in `build/`. Installed copies can update
 themselves (see below). For a single portable `.exe` that cannot update itself, run `npm run dist:portable`.

@@ -1,4 +1,4 @@
-// Desk Assistant: main process (window, settings, AI requests, system menu).
+// Project Makise: main process (window, settings, AI requests, system menu).
 const { app, BrowserWindow, ipcMain, Menu, protocol, net, screen, globalShortcut, safeStorage, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -24,6 +24,13 @@ const DEFAULT_UPDATE_REPO = (() => {
     return repo ? repo.slug : '';
   } catch { return ''; }
 })();
+
+// The program is called Project Makise, but its settings, keys and models stay in the "desk-assistant" folder
+// they have always used, whatever the display name (a --user-data-dir given on the command line still wins).
+app.setName('Project Makise');
+if (!app.commandLine.hasSwitch('user-data-dir')) {
+  app.setPath('userData', path.join(app.getPath('appData'), 'desk-assistant'));
+}
 
 // Only one copy of the app at a time.
 const gotLock = app.requestSingleInstanceLock();
@@ -599,7 +606,7 @@ function ensureModelsFolder() {
         'Animation clips (.vrma files, or Mixamo .fbx files) go in the "animations" folder: play them from her right-click menu.',
         'Clips in "animations\\idle" also play now and then on their own when idle animations are on.',
         '',
-        'This folder is not touched when Desk Assistant updates, and it is never part of a build.',
+        'This folder is not touched when Project Makise updates. The public build never contains it.',
         'Check your model\'s license before sharing anything: many models forbid redistribution.',
         ''
       ].join('\r\n'));

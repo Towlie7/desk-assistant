@@ -1,5 +1,5 @@
 'use strict';
-// Desk Assistant: checking GitHub Releases for new versions, and installing them where that is possible.
+// Project Makise: checking GitHub Releases for new versions, and installing them where that is possible.
 //
 //  - Installed copy (the installer build): the update is downloaded and installed by electron-updater.
 //  - Portable build, or running from source with `npm start`: she tells you a new version exists and opens
@@ -104,8 +104,8 @@ function createUpdater(deps) {
   let tokenAsked = false;   // asked about a rejected token already in this session (background checks ask once)
   const log = deps.log || (() => {});
   const timers = deps.timers || { setTimeout, setInterval, clearTimeout, clearInterval };
-  const USER_AGENT = 'DeskAssistant-Updater';
-  const TITLE = 'Desk Assistant';
+  const USER_AGENT = 'ProjectMakise-Updater';
+  const TITLE = 'Project Makise';
 
   let status = { state: 'idle', message: '' };
   let busy = false;
@@ -166,7 +166,7 @@ function createUpdater(deps) {
     });
     au.on('update-not-available', async () => {
       setStatus('uptodate', `You are up to date (version ${app.getVersion()}).`);
-      if (current.dialogs) await say('You are up to date', `Desk Assistant ${app.getVersion()} is the newest version.`);
+      if (current.dialogs) await say('You are up to date', `Project Makise ${app.getVersion()} is the newest version.`);
     });
     au.on('download-progress', (p) => {
       const percent = Math.round((p && p.percent) || 0);
@@ -201,7 +201,7 @@ function createUpdater(deps) {
     if (cmp === null) throw new UpdateError(`Could not compare version "${info.tag}" with ${app.getVersion()}.`);
     if (cmp <= 0) {
       setStatus('uptodate', `You are up to date (version ${app.getVersion()}).`);
-      if (current.dialogs) await say('You are up to date', `Desk Assistant ${app.getVersion()} is the newest version.`);
+      if (current.dialogs) await say('You are up to date', `Project Makise ${app.getVersion()} is the newest version.`);
       return;
     }
     setStatus('available', `Version ${info.version} is available.`, { version: info.version });
