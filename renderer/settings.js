@@ -219,6 +219,104 @@
     if (res && !res.error) { settings = res; showTokenState(); }
   });
 
+  // ---------------------------------------------------------------- voice input
+  // Install, remove and moving the files happen at once; the switches and microphone are saved with Save.
+  let vstatus = await window.api.voiceStatus();
+  let lastTried = null;   // engine of the last install attempt, to offer the CPU one if the GPU one failed
+  const gb = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round(n / 1e6) + ' MB';
+  const chosenEngine = () => (document.querySelector('input[name=vi-engine]:checked') || {}).value || 'cpu';
+  const engineName = (e) => e === 'gpu' ? 'NVIDIA GPU' : 'CPU';
+
+  function showVoice(s) {
+    vstatus = s;
+    const installing = s.state === 'installing';
+    const ready = s.state === 'ready';
+    $('vi-status').textContent = {
+      none: 'Not installed. Everything runs on this PC: nothing you say leaves it.',
+      installing: $('vi-status').dataset.step || 'Installing...',
+      ready: `Ready (${engineName(s.engine)}).`,
+      problem: 'Problem: ' + (s.message || 'something went wrong.')
+    }[s.state] || '';
+    $('vi-progress').hidden = !installing;
+    $('vi-cancel').hidden = !installing;
+    $('vi-usecpu').hidden = !(s.state === 'problem' && lastTried === 'gpu');
+    const switching = ready && chosenEngine() !== s.engine;
+    $('vi-install').hidden = installing || (ready && !switching);
+    $('vi-install').textContent = switching ? `Switch to ${engineName(chosenEngine())}` : (s.state === 'problem' ? 'Try again' : 'Download & install');
+    const gpu = document.querySelector('input[name=vi-engine][value=gpu]');
+    gpu.disabled = !s.gpuAvailable;
+    $('vi-gpulabel').textContent = `NVIDIA GPU · ${gb(s.sizes.gpu)}`;
+    $('vi-cpulabel').textContent = `CPU · ${gb(s.sizes.cpu)}`;
+    $('vi-enginehint').textContent = s.gpuAvailable
+      ? 'The GPU engine answers in well under a second. The CPU one takes a second or two and suits PCs without an NVIDIA card.'
+      : 'No NVIDIA graphics card found, so the CPU engine is used.';
+    for (const r of document.querySelectorAll('input[name=vi-engine]')) r.disabled = installing || (r.value === 'gpu' && !s.gpuAvailable);
+    $('vi-dir').value = s.dir || '';
+    $('vi-dir').title = s.dir || '';
+    $('vi-choosedir').disabled = installing;
+    for (const id of ['vi-on', 'vi-wake', 'vi-mic']) $(id).disabled = !ready;
+    $('vi-removecard').hidden = installing || s.state === 'none';
+    $('vi-removehint').textContent = ready ? `Frees ${gb(s.sizes[s.engine] || 0)}. You can install them again any time.` : 'Deletes the downloaded files.';
+    if (ready) fillMics();
+  }
+  function pickEngine(e) {
+    for (const r of document.querySelectorAll('input[name=vi-engine]')) r.checked = r.value === e;
+  }
+
+  // Microphone names are only visible once the page has been allowed to use one, so ask once (briefly).
+  let micsFilled = false;
+  async function fillMics() {
+    if (micsFilled) return;
+    micsFilled = true;
+    let devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+    if (devices.length && !devices[0].label) {
+      try {
+        const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+        s.getTracks().forEach((t) => t.stop());
+        devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+      } catch { /* no access: the list shows generic names */ }
+    }
+    const sel = $('vi-mic');
+    sel.textContent = '';
+    const add = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; sel.appendChild(o); };
+    add('', 'Windows default');
+    devices.filter((d) => d.deviceId !== 'default' && d.deviceId !== 'communications')
+      .forEach((d, i) => add(d.deviceId, d.label || `Microphone ${i + 1}`));
+    sel.value = [...sel.options].some((o) => o.value === settings.micDeviceId) ? settings.micDeviceId : '';
+  }
+
+  window.api.on('voice:status', showVoice);
+  window.api.on('voice:progress', (p) => {
+    $('vi-progress').querySelector('i').style.width = Math.round(p.overall * 100) + '%';
+    $('vi-status').dataset.step = `${p.step}… ${Math.round(p.overall * 100)}%`;
+    if (vstatus.state === 'installing') $('vi-status').textContent = $('vi-status').dataset.step;
+  });
+  for (const r of document.querySelectorAll('input[name=vi-engine]')) r.addEventListener('change', () => showVoice(vstatus));
+
+  async function installVoice(engine) {
+    lastTried = engine;
+    $('vi-status').dataset.step = 'Starting…';
+    showVoice({ ...vstatus, state: 'installing' });
+    const res = await window.api.voiceInstall(engine);
+    showVoice(await window.api.voiceStatus());
+    if (res && res.error === 'cancelled') $('vi-status').textContent = 'Cancelled. Nothing was installed.';
+  }
+  $('vi-install').addEventListener('click', () => installVoice(chosenEngine()));
+  $('vi-usecpu').addEventListener('click', () => { pickEngine('cpu'); installVoice('cpu'); });
+  $('vi-cancel').addEventListener('click', () => window.api.voiceCancel());
+  $('vi-remove').addEventListener('click', async () => {
+    const size = vstatus.state === 'ready' ? ` (${gb(vstatus.sizes[vstatus.engine] || 0)})` : '';
+    if (!confirm(`Remove her voice files${size}? Voice input turns off; you can install it again any time.`)) return;
+    const res = await window.api.voiceRemove();
+    showVoice(await window.api.voiceStatus());
+    if (res && res.error) $('vi-status').textContent = res.error;
+  });
+  $('vi-choosedir').addEventListener('click', async () => {
+    const res = await window.api.voiceChooseDir();
+    showVoice(await window.api.voiceStatus());
+    if (res && res.error) $('vi-status').textContent = res.error;
+  });
+
   // ---------------------------------------------------------------- fill, save, close
   function fill() {
     buildTiles();
@@ -230,6 +328,13 @@
     $('s-voicename').value = settings.voiceName || '';
     $('s-pitch').value = settings.voicePitch || 1.1;
     $('s-rate').value = settings.voiceRate || 1.05;
+    $('vi-on').checked = !!settings.voiceInput;
+    $('vi-wake').checked = settings.wakeWords !== false;
+    if ([...$('vi-mic').options].some((o) => o.value === settings.micDeviceId)) $('vi-mic').value = settings.micDeviceId;
+    if (!document.querySelector('input[name=vi-engine]:checked')) {
+      pickEngine(vstatus.state === 'ready' ? vstatus.engine : (vstatus.gpuAvailable ? 'gpu' : 'cpu'));
+    }
+    showVoice(vstatus);
     $('s-top').checked = !!settings.alwaysOnTop;
     $('s-idle').checked = settings.idleGestures !== false;
     $('s-through').checked = settings.clickThrough !== false;
@@ -267,8 +372,8 @@
     setStatus('Unsaved changes', 'dirty');
   }
   // Typing in the token box during an update check is not a change to the rest, but it is still unsaved.
-  $('pages').addEventListener('input', (e) => { if (e.target.matches('input, textarea, select')) markDirty(); });
-  $('pages').addEventListener('change', (e) => { if (e.target.matches('input, select')) markDirty(); });
+  $('pages').addEventListener('input', (e) => { if (e.target.matches('input, textarea, select') && e.target.name !== 'vi-engine') markDirty(); });
+  $('pages').addEventListener('change', (e) => { if (e.target.matches('input, select') && e.target.name !== 'vi-engine') markDirty(); });   // the engine is a choice for Install, not a setting
 
   async function save() {
     const btn = $('s-save');
@@ -288,6 +393,9 @@
         voiceName: $('s-voicename').value,
         voicePitch: Number($('s-pitch').value) || 1.1,
         voiceRate: Number($('s-rate').value) || 1.05,
+        voiceInput: $('vi-on').checked && vstatus.state === 'ready',
+        wakeWords: $('vi-wake').checked,
+        micDeviceId: $('vi-mic').value,
         alwaysOnTop: $('s-top').checked,
         idleGestures: $('s-idle').checked,
         clickThrough: $('s-through').checked,

@@ -162,6 +162,11 @@ function createVoiceInstaller({ dir, fetch, catalog, runSelfTest }) {
         JSON.stringify({ engine, serverExe: path.relative(dir, serverExe), modelFile: model.file }, null, 2));
       await fsp.rm(progressFile, { force: true });
       await fsp.rm(path.join(dir, 'downloads'), { recursive: true, force: true });
+      // Switched engines: the other engine's files are no longer needed.
+      const keep = new Set(items.map((i) => i.file));
+      for (const other of Object.values(catalog).flat()) {
+        if (!keep.has(other.file)) await fsp.rm(path.join(dir, other.file), { recursive: true, force: true });
+      }
       state = null;
       onProgress({ step: 'Ready', overall: 1 });
     } catch (err) {

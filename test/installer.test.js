@@ -134,6 +134,28 @@ test('a failed self-test is a problem, keeps the files, and is not ready', async
   assert.ok(fs.existsSync(path.join(dir, 'model.bin')));
 });
 
+test('switching engines removes the other engine\'s files', async () => {
+  const GPU_BIN = zipOf('gbin', { 'Release/whisper-server.exe': 'gpu-exe' });
+  const GPU_MODEL = Buffer.from('gpu-model');
+  const bodies = { ...BODIES, 'https://x/gbin.zip': GPU_BIN, 'https://x/gmodel.bin': GPU_MODEL };
+  const fetch = async (url) => new Response(bodies[url]);
+  const both = {
+    cpu: CATALOG.cpu,
+    gpu: [
+      item('whisper-bin-gpu', 'GPU program', 'https://x/gbin.zip', 'whisper-gpu', 'zip', GPU_BIN),
+      item('whisper-model-gpu', 'GPU model', 'https://x/gmodel.bin', 'gmodel.bin', 'none', GPU_MODEL),
+      CATALOG.cpu[2]
+    ]
+  };
+  const inst = createVoiceInstaller({ dir, fetch, catalog: both, runSelfTest: okSelfTest });
+  await inst.install('cpu', () => {});
+  await inst.install('gpu', () => {});
+  assert.equal(inst.status().engine, 'gpu');
+  assert.ok(!fs.existsSync(path.join(dir, 'whisper-cpu')));
+  assert.ok(!fs.existsSync(path.join(dir, 'model.bin')));
+  assert.ok(fs.existsSync(path.join(dir, 'vosk', 'model.tar.gz')));
+});
+
 test('remove deletes the voice folder but nothing around it', async () => {
   const parent = path.dirname(dir);
   fs.writeFileSync(path.join(parent, 'keep.txt'), 'mine');
