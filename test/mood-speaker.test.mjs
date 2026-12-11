@@ -29,14 +29,21 @@ test('one utterance per section, mood at each start, end once after the last', (
   assert.deepEqual(log, ['start', '0:surprised', '1:smug', '2:happy', 'end']);
 });
 
-test('an error ends the run once and later events do nothing', () => {
+test('an error stops the rest of the reply, ends the run once, and later events do nothing', () => {
   const synth = fakeSynth(); const sp = createSectionSpeaker({ synth, makeUtterance: make });
   const { log, cb } = record();
   sp.speak(sections, cb);
   const [a, b, c] = synth.queued;
   a.onstart(); a.onend(); b.onstart(); b.onerror();
+  assert.equal(synth.cancels, 2, 'the queued sections are cancelled, not left to speak');
   c.onstart(); c.onend();
   assert.deepEqual(log, ['start', '0:surprised', '1:smug', 'end']);
+});
+
+test('the utterances of a run are kept referenced while it speaks', () => {
+  const synth = fakeSynth(); const sp = createSectionSpeaker({ synth, makeUtterance: make });
+  const h = sp.speak(sections, record().cb);
+  assert.deepEqual(h.utterances, synth.queued);   // Chromium can drop onend for an utterance nothing holds
 });
 
 test('a new speak cancels the old run: its end fires once, its events are ignored', () => {

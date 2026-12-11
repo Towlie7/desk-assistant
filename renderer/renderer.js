@@ -1242,7 +1242,7 @@ function setMood(name, t = clock.elapsedTime) {
   strikeMoodGesture(t);
 }
 // Read-only peek for testing over the DevTools protocol (see CLAUDE.md "Testing").
-window.__makise = { get mood() { return mood.current; }, get weights() { return { ...moodWeights }; }, get state() { return state; }, get vrm() { return vrm; },
+window.__makise = { get mood() { return mood.current; }, get weights() { return { ...moodWeights }; }, get state() { return state; }, get vrm() { return vrm; }, get arm() { return armCh.name; },
   set talk(v) { state = v ? 'talking' : 'idle'; } };   // `talk` lets a test hold her mouth moving
 window.api.on('ui:mood', (name) => {
   const t = clock.elapsedTime;
@@ -1417,6 +1417,14 @@ function strikeMoodGesture(t) {
     Object.assign(legCh, { name: b.leg, t0: t, mood: t, until: t + MOOD_GESTURE_LENGTH[b.leg], side: Math.random() < 0.5 ? 'left' : 'right' });
   }
   if (len) moodStrikeAt = t + len + between(8, 12);
+}
+
+// Moods switched off: back to neutral, and the gestures and head moves a mood started end now.
+function stopMoods(t = clock.elapsedTime) {
+  mood.clear();
+  moodStrikeAt = Infinity;
+  moodHead = null;
+  for (const ch of [armCh, legCh]) if (moodOwns(ch)) { ch.mood = null; ch.name = 'none'; ch.until = t + 3; }
 }
 
 function runGestures(t) {
@@ -1939,7 +1947,7 @@ function speak(text, sections = [{ mood: null, text }]) {
   };
   speechRun = speaker.speak(sections, {
     onStart: () => { if (speechToken !== token) return; listener.pause(); state = 'talking'; },   // she must not hear herself
-    onSection: (i, m) => { if (speechToken === token && m) setMood(m); },
+    onSection: (i, m) => { if (speechToken === token && m && settings.moods !== false) setMood(m); },
     onEnd: finish
   });
   if (!sections.some((s) => s.text && s.text.trim())) finish();   // nothing to say
@@ -2041,7 +2049,7 @@ window.api.on('settings:changed', (s) => {
   applyFraming();
   applyScale(s.effectiveScale || 1);
   if (!s.voiceEnabled) { if (speechRun) speechRun.cancel(); speechSynthesis.cancel(); }
-  if (s.moods === false) mood.clear();
+  if (s.moods === false) stopMoods();
   applyVoiceInput();
 });
 window.api.on('cursor', (c) => { lookTarget.x = c.x; lookTarget.y = c.y; attention.lastCursorAt = clock.elapsedTime; });

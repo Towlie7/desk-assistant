@@ -5,8 +5,19 @@
 
 export const MOODS = ['neutral', 'happy', 'smug', 'annoyed', 'flustered', 'surprised', 'thinking', 'sad', 'curious'];
 
+// Mood words models reach for instead of the list: read as the nearest of her moods, so they are never
+// shown or read aloud. Only whole bracketed words count, so [1] or [citation needed] stay text.
+export const MOOD_ALIASES = {
+  angry: 'annoyed', irritated: 'annoyed', frustrated: 'annoyed', excited: 'happy', joyful: 'happy', cheerful: 'happy',
+  amused: 'happy', playful: 'smug', teasing: 'smug', confident: 'smug', embarrassed: 'flustered', shy: 'flustered',
+  nervous: 'flustered', shocked: 'surprised', confused: 'thinking', pensive: 'thinking', thoughtful: 'thinking',
+  worried: 'sad', apologetic: 'sad', interested: 'curious', calm: 'neutral'
+};
+const NAMES = [...MOODS, ...Object.keys(MOOD_ALIASES)];
+const moodOf = (word) => { const w = word.toLowerCase(); return MOOD_ALIASES[w] || w; };
+
 // A tag, plus markdown emphasis a model may wrap it in, a colon after it, and one following space.
-const TAG = new RegExp(`[*_]*\\[\\s*(${MOODS.join('|')})\\s*\\][*_]*:?[ \\t]?`, 'gi');
+const TAG = new RegExp(`[*_]*\\[\\s*(${NAMES.join('|')})\\s*\\][*_]*:?[ \\t]?`, 'gi');
 
 export function stripTags(text) {
   return String(text).replace(TAG, '');
@@ -24,7 +35,7 @@ export function parseReply(text) {
   while ((m = TAG.exec(text))) {
     add(m.index);
     tagged = true;
-    mood = m[1].toLowerCase();
+    mood = moodOf(m[1]);
     last = TAG.lastIndex;
   }
   add(text.length);
@@ -36,7 +47,7 @@ const MAX_HOLD = 14;
 function couldBeTag(s) {
   if (s.length > MAX_HOLD) return false;
   const inner = s.slice(1).replace(/^\s+/, '').toLowerCase();
-  return MOODS.some((n) => {
+  return NAMES.some((n) => {
     if (n.startsWith(inner)) return true;                     // "[sm" / "[smug"
     const rest = inner.slice(n.length);
     return inner.startsWith(n) && /^\s*$/.test(rest);         // "[smug " (the "]" is still to come)
@@ -48,7 +59,7 @@ function couldBeTag(s) {
 // Returns the text to show now and the moods that start in it, at their offset in the visible text.
 export function createTagStripper() {
   let held = '', shown = 0, skipSpace = false;
-  const one = new RegExp(`^\\[\\s*(${MOODS.join('|')})\\s*\\]`, 'i');
+  const one = new RegExp(`^\\[\\s*(${NAMES.join('|')})\\s*\\]`, 'i');
 
   function push(delta) {
     let s = held + String(delta);
@@ -63,7 +74,7 @@ export function createTagStripper() {
       s = s.slice(i);
       const m = one.exec(s);
       if (m) {
-        moods.push({ mood: m[1].toLowerCase(), at: shown + text.length });
+        moods.push({ mood: moodOf(m[1]), at: shown + text.length });
         s = s.slice(m[0].length);
         skipSpace = true;
         continue;

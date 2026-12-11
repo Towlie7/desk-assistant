@@ -12,7 +12,7 @@ export function createSectionSpeaker({ synth, makeUtterance }) {
     if (!parts.length) { run = null; return { cancel() {} }; }
 
     const me = {
-      done: false, started: false,
+      done: false, started: false, utterances: [],
       finish() {
         if (me.done) return;
         me.done = true;
@@ -29,10 +29,13 @@ export function createSectionSpeaker({ synth, makeUtterance }) {
         onSection(i, s.mood);
       };
       u.onend = () => { if (i === parts.length - 1) me.finish(); };
-      u.onerror = () => me.finish();
+      // A failed section stops the rest too: speaking on while she counts as finished would let her hear herself.
+      u.onerror = () => { if (me.done) return; synth.cancel(); me.finish(); };
+      me.utterances.push(u);
       synth.speak(u);
     });
     return {
+      utterances: me.utterances,   // held while she speaks: Chromium can lose onend for an utterance nothing references
       cancel() {
         if (me.done) return;
         synth.cancel();

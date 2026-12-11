@@ -16,7 +16,7 @@ test('text before the first tag has no mood', () => assert.deepEqual(parseReply(
 
 test('case and spaces', () => assert.equal(parseReply('[ Smug ]Hi').sections[0].mood, 'smug'));
 
-test('unknown brackets kept', () => assert.equal(stripTags('See [1] and [angry] here'), 'See [1] and [angry] here'));
+test('unknown brackets kept', () => assert.equal(stripTags('See [1] and [rocket] here, arr = [a, b]'), 'See [1] and [rocket] here, arr = [a, b]'));
 
 test('stripTags removes tags and one following space', () =>
   assert.equal(stripTags('[smug] Obviously. [happy] Yes.'), 'Obviously. Yes.'));
@@ -50,4 +50,17 @@ test('stream: end flushes held text', () => {
   const s = createTagStripper();
   s.push('x [hap');
   assert.equal(s.end().text, '[hap');
+});
+
+test('common mood words a model reaches for map onto her moods', () => {
+  assert.deepEqual(parseReply('[angry] Ugh, again? [excited] Oh!').sections,
+    [{ mood: 'annoyed', text: 'Ugh, again?' }, { mood: 'happy', text: 'Oh!' }]);
+  assert.equal(stripTags('[embarrassed] W-what?'), 'W-what?');
+  assert.equal(parseReply('[Confused]: Hm.').sections[0].mood, 'thinking');
+});
+
+test('stream: a mood word tag is stripped too', () => {
+  const s = createTagStripper();
+  assert.deepEqual(s.push('[ang'), { text: '', moods: [] });
+  assert.deepEqual(s.push('ry] Ugh'), { text: 'Ugh', moods: [{ mood: 'annoyed', at: 0 }] });
 });

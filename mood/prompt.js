@@ -8,7 +8,7 @@ function moodInstruction() {
     MOOD_NAMES.map((n) => '[' + n + ']').join(' ') + '. ' +
     'If the mood changes partway through, put another tag right before the sentence where it changes ' +
     '(for example: [surprised] Wait, really? [smug] Well, obviously I knew that.). ' +
-    'The user never sees the tags, so never mention them and never use square brackets for anything else.';
+    'The user never sees the tags, so never mention them. Anything else (code, links, lists) you write as usual.';
 }
 
 function buildSystemText(base, cfg, moodsOn) {
