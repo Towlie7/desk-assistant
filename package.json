@@ -40,6 +40,7 @@
       "voice/**/*",
       "mood/**/*",
       "memory/**/*",
+      "tools/**/*",
       "renderer/**/*",
       {
         "from": "node_modules/three/examples/jsm",

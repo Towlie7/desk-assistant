@@ -295,3 +295,9 @@ button:disabled { opacity: 0.55; cursor: default; }
 .mem-line.her::before { content: "Her: "; font-weight: 600; }
 button.danger { padding: 8px 14px; border-radius: var(--r-ctl); border: 1px solid #c4473a; background: transparent; color: #c4473a; font: inherit; font-weight: 600; cursor: pointer; }
 button.danger:hover { background: #c4473a; color: #fff; }
+
+/* Tools page */
+.hint { display: block; color: var(--muted); font-size: 12px; }
+.hint[hidden] { display: none; }
+.toolrow { align-items: center; }
+.toolrow .seg span { padding: 5px 12px; }

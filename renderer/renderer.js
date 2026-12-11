@@ -2020,10 +2020,21 @@ async function sendNow({ text, el }) {
       badge.title = res.noted.map((f) => f.text).join('\n');
       streamEl.append(' ', badge);
     }
+    for (const b of res.tools || []) {     // what she did with her tools: a badge each, red when it failed
+      const badge = document.createElement('span');
+      badge.className = 'toolbadge ' + b.kind;
+      badge.textContent = b.text;
+      badge.title = b.text;
+      streamEl.append(' ', badge);
+    }
+    // Her face ends on what happened last with her tools: the tool's mood, or annoyed if you declined.
+    const lastTool = (res.tools || []).filter((b) => b.kind === 'ok' || b.kind === 'declined').pop();
+    const toolMood = !lastTool ? null : lastTool.kind === 'declined' ? 'annoyed' : (TOOL_REACT[lastTool.tool] || [])[0];
     if (settings.voiceEnabled) speak(shown, parts);
     else {
       const last = parts[parts.length - 1];
       if (last && last.mood) setMood(last.mood);
+      if (toolMood && moodsOn) setMood(toolMood);
       if (mood.current !== 'neutral') mood.release(clock.elapsedTime, holdAfterReading(shown.length));
       setTimeout(() => { if (!busy) state = 'idle'; }, 600);
     }
@@ -2032,6 +2043,72 @@ async function sendNow({ text, el }) {
   streamStrip = null;
   log.scrollTop = log.scrollHeight;
 }
+
+// ---------------------------------------------------------------- tools
+// The main process runs her tools (tools/runner.js). Here: the Allow/Deny card, her reactions, and the line
+// she says when a timer or reminder goes off.
+const TOOL_REACT = {   // tool -> [mood, gesture]
+  timers: ['smug', 'hips'], openSite: ['happy', 'hair'], openApp: ['happy', 'hair'], openFile: ['happy', 'hair'],
+  clipboardSet: ['neutral', 'front'], clipboardRead: ['neutral', 'front'], screen: ['thinking', 'chin'], weather: ['curious', 'back']
+};
+function react(moodName, gesture, hold = 6) {
+  const t = clock.elapsedTime;
+  if (moodName && settings.moods !== false) { setMood(moodName, t); mood.release(t, hold); }
+  // Gestures need a VRM's skeleton and idle animations on; otherwise only her face changes.
+  if (gesture && vrm && settings.idleGestures !== false) playGesture(gesture);
+}
+window.api.on('tools:react', (tool) => { const r = TOOL_REACT[tool]; if (r) react(r[0], r[1]); });
+
+const toolCards = new Map();   // id -> card element
+window.api.on('tools:confirm', (c) => {
+  toggleChat(true);
+  const card = document.createElement('div');
+  card.className = 'toolcard';
+  const title = document.createElement('b');
+  title.textContent = c.title;
+  const detail = document.createElement('div');
+  detail.className = 'detail';
+  detail.textContent = c.detail || '';
+  card.append(title, detail);
+  if (c.note) { const n = document.createElement('small'); n.className = 'note'; n.textContent = c.note; card.append(n); }
+  const btns = document.createElement('div');
+  btns.className = 'btns';
+  const deny = document.createElement('button');
+  deny.className = 'quiet'; deny.type = 'button'; deny.textContent = 'Deny';
+  const allow = document.createElement('button');
+  allow.type = 'button'; allow.textContent = 'Allow';
+  deny.addEventListener('click', () => window.api.toolsAnswer(c.id, false));
+  allow.addEventListener('click', () => window.api.toolsAnswer(c.id, true));
+  btns.append(deny, allow);
+  card.append(btns);
+  log.appendChild(card);
+  log.scrollTop = log.scrollHeight;
+  toolCards.set(c.id, card);
+  react('curious', null, 60);      // she waits for your answer
+  setTimeout(() => allow.focus(), 60);
+});
+function closeCard(id, outcome) {
+  const card = toolCards.get(id);
+  if (!card) return;
+  toolCards.delete(id);
+  card.classList.add('done');
+  const o = document.createElement('small');
+  o.className = 'outcome';
+  o.textContent = outcome;
+  card.append(o);
+}
+window.api.on('tools:closed', ({ id, allow }) => {
+  closeCard(id, allow ? 'Allowed.' : 'Denied.');
+  if (!allow) react('annoyed', null);
+});
+window.api.on('tools:expired', (id) => { closeCard(id, 'No answer within a minute, so I didn\'t.'); react('annoyed', null); });
+window.api.on('tools:showChat', () => toggleChat(true));
+window.api.on('tools:due', ({ text }) => {
+  toggleChat(true);
+  addMsg('bot', text).classList.add('due');
+  react('surprised', 'tap', 8);
+  if (settings.voiceEnabled && !busy) speak(text, [{ mood: settings.moods !== false ? 'surprised' : null, text }]);
+});
 
 $('sendBtn').addEventListener('click', sendMessage);
 input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) sendMessage(); });
