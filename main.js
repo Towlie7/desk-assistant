@@ -14,7 +14,7 @@ const { parseToolTags, createHiddenTagStripper } = require('./tools/tags');
 const { sanitizeModes } = require('./tools/policy');
 const { toolsSection, timeStamp, lookupSection } = require('./tools/prompt');
 const { createReminders, dueLine } = require('./tools/reminders');
-const { listStartMenuApps } = require('./tools/open');
+const { listStartMenuApps, parseStartApps } = require('./tools/open');
 const { createWeather, unitFor } = require('./tools/weather');
 const { captureScreen } = require('./tools/screen');
 const { createRunner } = require('./tools/runner');
@@ -554,6 +554,7 @@ if (gotLock) {
     createWindow();
     if (app.isPackaged) app.setAppUserModelId('com.example.deskassistant');   // Windows notifications need it
     win.webContents.once('did-finish-load', () => setTimeout(startReminders, 1500));   // the page shows what is due
+    setTimeout(() => startMenuApps().catch(() => {}), 5000);   // read her app list early, so the first "open app" is quick
 
     updater = createUpdater({
       app,
@@ -1323,15 +1324,37 @@ function pushToolsChanged() {
 let weatherApi = null;
 const weather = () => (weatherApi = weatherApi || createWeather({ fetch: (url) => net.fetch(url, { signal: AbortSignal.timeout(15000) }) }));
 
-// Start menu apps, read again at most every 5 minutes.
-let appCache = { at: 0, list: [] };
-function startMenuApps() {
-  if (Date.now() - appCache.at > 300000) {
-    const dirs = [process.env.ProgramData, process.env.APPDATA].filter(Boolean)
-      .map((d) => path.join(d, 'Microsoft', 'Windows', 'Start Menu', 'Programs'));
-    appCache = { at: Date.now(), list: listStartMenuApps(dirs) };
+// Start menu apps: the Start menu's own list (Get-StartApps, which includes Store apps such as Notepad),
+// or the Start menu shortcut folders if PowerShell cannot be run. Read again at most every 5 minutes.
+let appCache = { at: 0, list: null, loading: null };
+function readStartMenu() {
+  return new Promise((resolve) => {
+    require('child_process').execFile('powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ConvertTo-Json -Compress'],
+      { timeout: 20000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+      (err, out) => {
+        const list = err ? [] : parseStartApps(out);
+        if (list.length) { resolve(list); return; }
+        console.warn('[tools] Get-StartApps gave nothing, using the Start menu folders', err ? err.message : '');
+        const dirs = [process.env.ProgramData, process.env.APPDATA].filter(Boolean)
+          .map((d) => path.join(d, 'Microsoft', 'Windows', 'Start Menu', 'Programs'));
+        resolve(listStartMenuApps(dirs));
+      });
+  });
+}
+async function startMenuApps() {
+  if (appCache.list && Date.now() - appCache.at < 300000) return appCache.list;
+  if (!appCache.loading) {
+    appCache.loading = readStartMenu().then((list) => { appCache = { at: Date.now(), list, loading: null }; return list; });
   }
-  return appCache.list;
+  return appCache.loading;
+}
+// An app from that list: a Start menu entry by its AppID (never a command line), or a shortcut file.
+function openApp(app) {
+  if (app.path) return shell.openPath(app.path);
+  return new Promise((resolve) => {
+    require('child_process').execFile('explorer.exe', ['shell:AppsFolder\\' + app.appId], { windowsHide: true }, () => resolve(''));
+  });
 }
 
 // The Allow/Deny card: shown in her chat; no answer within 60 seconds counts as Deny.
@@ -1373,6 +1396,7 @@ function toolRunner() {
       reminders: reminders(),
       openUrl: (url) => shell.openExternal(url),
       openPath: (p) => shell.openPath(p),
+      openApp,
       apps: startMenuApps,
       fileOptions: () => ({ folders: { home: app.getPath('home'), documents: app.getPath('documents'), desktop: app.getPath('desktop'), downloads: app.getPath('downloads') } }),
       clipboard,

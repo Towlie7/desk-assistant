@@ -121,7 +121,8 @@ button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   overflow: hidden; text-overflow: ellipsis;
   color: var(--accent); border: 1px solid var(--accent); border-radius: 8px; opacity: 0.9; cursor: default;
 }
-.msg .toolbadge.bad { color: var(--danger); border-color: var(--danger); }
+.msg .toolbadge.bad { color: var(--danger); border-color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+[data-theme="labcoat"] .msg .toolbadge.ok { color: var(--piping); border-color: var(--piping); }   /* its accent is its danger red */
 .msg .toolbadge.declined { color: var(--muted); border-color: var(--line-2); }
 .toolcard {
   align-self: flex-start; width: 86%; box-sizing: border-box; padding: 9px 11px;

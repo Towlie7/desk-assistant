@@ -62,6 +62,22 @@ function listStartMenuApps(dirs, { readdir = (d) => fs.readdirSync(d, { withFile
   return [...found.values()];
 }
 
+// The Start menu's own list (PowerShell's Get-StartApps as JSON): desktop and Store apps alike, each with the
+// AppID Windows starts it by (explorer.exe shell:AppsFolder\<AppID>). Uninstallers are skipped.
+function parseStartApps(json) {
+  let list;
+  try { list = JSON.parse(String(json || '').trim() || '[]'); } catch { return []; }
+  if (!Array.isArray(list)) list = [list];
+  const found = new Map();
+  for (const a of list) {
+    const name = a && typeof a.Name === 'string' ? a.Name.trim() : '';
+    const appId = a && typeof a.AppID === 'string' ? a.AppID.trim() : '';
+    if (!name || !appId || /uninstall/i.test(name) || /["\r\n]/.test(appId)) continue;
+    if (!found.has(name.toLowerCase())) found.set(name.toLowerCase(), { name, appId });
+  }
+  return [...found.values()];
+}
+
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9+#]+/g, ' ').trim();
 
 function similarity(a, b) {
@@ -98,4 +114,4 @@ function matchApp(name, apps) {
   return best;
 }
 
-module.exports = { checkUrl, checkFile, listStartMenuApps, matchApp, BLOCKED };
+module.exports = { checkUrl, checkFile, listStartMenuApps, parseStartApps, matchApp, BLOCKED };

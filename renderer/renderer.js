@@ -2027,12 +2027,14 @@ async function sendNow({ text, el }) {
       badge.title = b.text;
       streamEl.append(' ', badge);
     }
-    const didTool = (res.tools || []).filter((b) => b.kind === 'ok').pop();
+    // Her face ends on what happened last with her tools: the tool's mood, or annoyed if you declined.
+    const lastTool = (res.tools || []).filter((b) => b.kind === 'ok' || b.kind === 'declined').pop();
+    const toolMood = !lastTool ? null : lastTool.kind === 'declined' ? 'annoyed' : (TOOL_REACT[lastTool.tool] || [])[0];
     if (settings.voiceEnabled) speak(shown, parts);
     else {
       const last = parts[parts.length - 1];
       if (last && last.mood) setMood(last.mood);
-      if (didTool && moodsOn && TOOL_REACT[didTool.tool]) setMood(TOOL_REACT[didTool.tool][0]);   // her face says what she did
+      if (toolMood && moodsOn) setMood(toolMood);
       if (mood.current !== 'neutral') mood.release(clock.elapsedTime, holdAfterReading(shown.length));
       setTimeout(() => { if (!busy) state = 'idle'; }, 600);
     }

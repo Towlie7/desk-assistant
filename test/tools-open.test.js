@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { checkUrl, checkFile, matchApp, listStartMenuApps } = require('../tools/open.js');
+const { checkUrl, checkFile, matchApp, listStartMenuApps, parseStartApps } = require('../tools/open.js');
 const { readText, writeText, preview, MAX_CLIP } = require('../tools/clipboard.js');
 
 test('urls: http and https only', () => {
@@ -53,6 +53,21 @@ test('start menu scan skips uninstallers', () => {
   const readdir = (d) => (tree[d] || []).map((e) => ({ name: e.name, isDirectory: () => e.dir, isFile: () => !e.dir }));
   const found = listStartMenuApps(['C:\\SM', 'C:\\Missing'], { readdir });
   assert.deepEqual(found.map((a) => a.name).sort(), ['Foo', 'Spotify']);
+});
+
+test('Get-StartApps list, Store apps included, uninstallers skipped', () => {
+  const json = JSON.stringify([
+    { Name: 'Notepad', AppID: 'Microsoft.WindowsNotepad_8wekyb3d8bbwe!App' },
+    { Name: 'Google Chrome', AppID: 'Chrome' },
+    { Name: 'Uninstall Foo', AppID: 'C:\\Foo\\unins000.exe' },
+    { Name: 'Bad', AppID: 'x" & calc' }
+  ]);
+  assert.deepEqual(parseStartApps(json), [
+    { name: 'Notepad', appId: 'Microsoft.WindowsNotepad_8wekyb3d8bbwe!App' },
+    { name: 'Google Chrome', appId: 'Chrome' }
+  ]);
+  assert.deepEqual(parseStartApps(JSON.stringify({ Name: 'One', AppID: 'One' })), [{ name: 'One', appId: 'One' }]);
+  assert.deepEqual(parseStartApps('not json'), []);
 });
 
 test('clipboard text is capped both ways', () => {

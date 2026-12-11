@@ -19,6 +19,7 @@ function setup(over = {}) {
     },
     openUrl: async (u) => { log.opened.push(u); },
     openPath: async (p) => { log.opened.push(p); return ''; },
+    openApp: async (app) => { log.opened.push(app.path); return ''; },
     apps: () => [{ name: 'Spotify', path: 'C:\\SM\\Spotify.lnk' }, { name: 'Notepad', path: 'C:\\SM\\Notepad.lnk' }],
     fileOptions: () => ({ folders: { home: 'C:\\Users\\me', documents: 'C:\\Users\\me\\Documents' }, exists: () => true, isDir: () => false }),
     clipboard: { readText: () => clip, writeText: (t) => { clip = t; log.copied = t; } },

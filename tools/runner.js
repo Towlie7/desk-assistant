@@ -31,7 +31,7 @@ function createRunner(deps) {
   const now = () => (deps.now ? deps.now() : new Date());
 
   // Each action becomes { title, detail, run() -> badge text } or { error }.
-  function prepare(a) {
+  async function prepare(a) {
     switch (a.type) {
       case 'timer': {
         const ms = parseDuration(a.duration);
@@ -59,10 +59,10 @@ function createRunner(deps) {
         return { title: 'Open this website?', detail: c.url, run: async () => { await deps.openUrl(c.url); return 'opened ' + shortHost(c.url); } };
       }
       case 'app': {
-        const app = matchApp(a.target, deps.apps());
+        const app = matchApp(a.target, await deps.apps());
         if (!app) return { error: 'no app called ' + String(a.target).slice(0, 60) };
         return { title: 'Open this app?', detail: app.name, run: async () => {
-          const err = await deps.openPath(app.path);
+          const err = await deps.openApp(app);
           if (err) throw new Error(err);
           return 'opened ' + app.name;
         } };
@@ -92,7 +92,7 @@ function createRunner(deps) {
       try {
         const how = decide(a.tool, deps.modes(), { forced });
         if (how === 'skip') { log.log('[tools] ignored (off):', a.tool); continue; }
-        const p = prepare(a);
+        const p = await prepare(a);
         if (p.error) { badges.push({ kind: 'bad', text: p.error, tool: a.tool }); continue; }
         if (how === 'ask' && !(await deps.confirm({ tool: a.tool, title: p.title, detail: p.detail }))) {
           badges.push({ kind: 'declined', text: 'declined', tool: a.tool });
