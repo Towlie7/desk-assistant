@@ -143,6 +143,39 @@
   }
   $('s-scale').addEventListener('input', updateScaleHint);
   $('s-openmodels').addEventListener('click', () => window.api.openModelsFolder());
+
+  // Her model: every .vrm, .glb or .gltf in the models folder. Each plays only the animations meant for it.
+  const AVATAR_HINT = {
+    vrm: 'A full character: moves, gestures, and plays the clips in "animations" plus her own folder.',
+    static: 'A static model: it floats gently and plays no clips or gestures.'
+  };
+  let avatarKinds = {};
+  function showAvatarHint() {
+    $('s-avatarhint').textContent = AVATAR_HINT[avatarKinds[$('s-avatar').value]] || '';
+  }
+  async function fillAvatars() {
+    const sel = $('s-avatar');
+    let res = { avatars: [], current: '' };
+    try { res = await window.api.listAvatars(); } catch { /* keep the empty list */ }
+    sel.textContent = '';
+    avatarKinds = {};
+    for (const a of res.avatars) {
+      const o = document.createElement('option');
+      o.value = a.file;
+      o.textContent = a.name + (a.kind === 'static' ? '  (static)' : '');
+      sel.appendChild(o);
+      avatarKinds[a.file] = a.kind;
+    }
+    if (!res.avatars.length) {
+      const o = document.createElement('option');
+      o.value = ''; o.textContent = 'No models yet: put one in the models folder';
+      sel.appendChild(o);
+    }
+    sel.value = res.current;
+    sel.disabled = res.avatars.length < 2;
+    showAvatarHint();
+  }
+  $('s-avatar').addEventListener('change', showAvatarHint);
   const framing = () => (document.querySelector('input[name=framing]:checked') || {}).value || 'full';
   // Picking a theme shows it here at once; Save applies it to her too.
   const chosenTheme = () => (document.querySelector('input[name=theme]:checked') || {}).value || settings.theme;
@@ -205,6 +238,7 @@
     for (const r of document.querySelectorAll('input[name=theme]')) r.checked = r.value === settings.theme;
     applyTheme(settings.theme);
     $('s-rot').value = settings.modelRotation;
+    fillAvatars();
     $('s-autoupdate').checked = settings.autoUpdate !== false;
     $('s-repo').value = settings.updateRepo || '';
     showTokenState();
@@ -263,7 +297,8 @@
         modelScale: Number($('s-scale').value) || 1,
         framing: framing(),
         theme: chosenTheme(),
-        modelRotation: Number($('s-rot').value) || 0
+        modelRotation: Number($('s-rot').value) || 0,
+        ...($('s-avatar').value ? { avatar: $('s-avatar').value } : {})
       });
       if (res.error) { setStatus(res.error, 'err'); return false; }
       settings = res;

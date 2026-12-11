@@ -79,7 +79,8 @@ const DEFAULTS = {
   skippedVersion: '',   // a version she was told to stop mentioning
   framing: 'full',      // 'full' or 'upper'
   modelRotation: 0,     // degrees, fixes a model that faces the wrong way
-  theme: 'amadeus'      // the look of her chat and settings: 'amadeus', 'divergence' or 'labcoat'
+  theme: 'amadeus',     // the look of her chat and settings: 'amadeus', 'divergence' or 'labcoat'
+  avatar: ''            // file name of the chosen model in the models folder; '' = the first .vrm (as before)
 };
 
 // ------------------------------------------------------------------ state
@@ -94,6 +95,7 @@ let history = [];
 let chatEpoch = 0;      // bumps whenever the conversation is cleared
 let cursorTimer = null;
 let updater = null;
+let modelHumanoid = null; // is the loaded model a VRM (so clips and gestures fit it)? Reported by the page once it loads
 
 // ------------------------------------------------------------------ settings
 
@@ -203,6 +205,7 @@ function sanitizeSettings(p) {
     if (p[k] !== undefined && Number.isFinite(n)) out[k] = Math.min(hi, Math.max(lo, n));
   }
   if (p.framing === 'full' || p.framing === 'upper') out.framing = p.framing;
+  if (p.avatar === '' || (typeof p.avatar === 'string' && listAvatars().some((a) => a.file === p.avatar))) out.avatar = p.avatar;
   return out;
 }
 
@@ -561,6 +564,7 @@ ipcMain.handle('settings:get', () => publicSettings());
 
 ipcMain.handle('settings:save', async (_e, patch) => {
   const { providerConfig } = patch || {};
+  const avatarBefore = (currentAvatar() || {}).file;
   settings = { ...settings, ...sanitizeSettings(patch || {}) };
   if (patch && typeof patch.updateRepo === 'string') {
     const raw = patch.updateRepo.trim();
@@ -604,13 +608,11 @@ ipcMain.handle('settings:save', async (_e, patch) => {
   }
   if (updater) updater.start();     // pick up a changed repository or the automatic-check setting
   pushSettings();
+  // A different model was picked: start her page afresh with it. Done from here because her window refuses
+  // navigation it did not start itself. The conversation lives here, so it is kept.
+  if (win && !win.isDestroyed() && (currentAvatar() || {}).file !== avatarBefore) { modelHumanoid = null; win.webContents.reload(); }
   return publicSettings();
 });
-
-// The first .vrm, otherwise the first .glb or .gltf.
-function pickModelFile(files) {
-  return files.find((f) => /\.vrm$/i.test(f)) || files.find((f) => /\.(glb|gltf)$/i.test(f)) || null;
-}
 
 // A prop she can hold (the can she drinks from): the best .glb or .gltf, preferring a name like "can".
 // The Divergence Meter has its own gesture, so it is never taken for the can.
@@ -639,26 +641,82 @@ function findInModels(sub, pick) {
   return null;
 }
 
-ipcMain.handle('model:find', () => findInModels('', pickModelFile));
+// Every model in the models folder is an avatar you can pick under Appearance. A .vrm is a full character that
+// moves, gestures and plays clips; a plain .glb or .gltf is shown as a static model that floats.
+const modelRoots = () => [
+  { dir: userModelsDir(), url: 'app://local/usermodels/' },
+  { dir: path.join(__dirname, 'models'), url: 'app://local/models/' }
+];
+
+// The name a VRM gives itself (its meta title), read from the start of the file only.
+function vrmTitle(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const head = Buffer.alloc(20);
+    fs.readSync(fd, head, 0, 20, 0);
+    if (head.readUInt32LE(0) !== 0x46546c67) return '';               // not a binary glTF
+    const len = head.readUInt32LE(12);
+    if (len > 8 * 1024 * 1024) return '';
+    const buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, 20);
+    const ext = JSON.parse(buf.toString('utf8')).extensions || {};
+    const meta = (ext.VRMC_vrm && ext.VRMC_vrm.meta) || (ext.VRM && ext.VRM.meta) || {};
+    return String(meta.name || meta.title || '').trim().slice(0, 60);
+  } catch { return ''; } finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+
+function listAvatars() {
+  const found = new Map();
+  for (const root of modelRoots()) {
+    let files = [];
+    try { files = fs.readdirSync(root.dir); } catch { continue; }
+    for (const f of files.filter((x) => /\.(vrm|glb|gltf)$/i.test(x)).sort()) {
+      if (found.has(f.toLowerCase())) continue;                         // your models folder wins over the program's
+      const vrm = /\.vrm$/i.test(f);
+      const stem = f.replace(/\.(vrm|glb|gltf)$/i, '');
+      const name = (vrm && vrmTitle(path.join(root.dir, f)))
+        || (/^\d+$/.test(stem) ? 'VRoid model ' + stem : stem.replace(/[_]+/g, ' ').trim());   // VRoid Hub files are named by number
+      found.set(f.toLowerCase(), { file: f, name, kind: vrm ? 'vrm' : 'static', url: root.url + encodeURIComponent(f) });
+    }
+  }
+  return [...found.values()];
+}
+
+// The chosen avatar, or the first .vrm (then the first .glb/.gltf) when none is chosen or it has gone.
+function currentAvatar() {
+  const all = listAvatars();
+  return all.find((a) => a.file === settings.avatar) || all.find((a) => a.kind === 'vrm') || all[0] || null;
+}
+// Before the page reports what it loaded, judge by the file type.
+const isHumanoid = () => (modelHumanoid !== null ? modelHumanoid : !!(currentAvatar() && currentAvatar().kind === 'vrm'));
+
+ipcMain.handle('model:find', () => { modelHumanoid = null; const a = currentAvatar(); return a ? a.url : null; });
+ipcMain.handle('avatars:list', () => ({ avatars: listAvatars().map(({ file, name, kind }) => ({ file, name, kind })), current: (currentAvatar() || {}).file || '' }));
+ipcMain.on('model:loaded', (_e, info) => { modelHumanoid = !!(info && info.humanoid); });
 ipcMain.handle('prop:find', () => findInModels('props', pickPropFile));
 ipcMain.handle('meter:find', () => findInModels('props', pickMeterFile));
 
-// Animation clips (.vrma, or Mixamo .fbx) in the "animations" folder; the ones in "animations/idle" also play now and
-// then on their own. A clip in your models folder wins over one with the same name in the project's.
+// Animation clips (.vrma, or Mixamo .fbx) for the model on screen, so a model only ever plays its own clips:
+//  - "animations/<model file name>" (and its "idle" folder): clips for that one model only;
+//  - "animations" (and "animations/idle"): clips shared by every VRM model.
+// A static .glb/.gltf model has no skeleton to play them on, so it gets none (it only floats).
+// Clips in "idle" also play now and then on their own. A clip in your models folder wins over one with the same name
+// in the project's, and a model's own clip wins over a shared one.
 function listClips() {
   const found = new Map();
-  const roots = [
-    { dir: userModelsDir(), url: 'app://local/usermodels/' },
-    { dir: path.join(__dirname, 'models'), url: 'app://local/models/' }
-  ];
-  for (const root of roots) {
-    for (const sub of ['animations', 'animations/idle']) {
+  const avatar = currentAvatar();
+  if (!avatar || !isHumanoid()) return [];
+  const own = 'animations/' + avatar.file.replace(/\.(vrm|glb|gltf)$/i, '');
+  const subs = /^idle$/i.test(own.slice(11)) ? ['animations', 'animations/idle'] : [own, own + '/idle', 'animations', 'animations/idle'];
+  for (const sub of subs) {
+    for (const root of modelRoots()) {
       let files = [];
       try { files = fs.readdirSync(path.join(root.dir, sub)); } catch { continue; }
       for (const f of files.filter((x) => /\.(vrma|fbx)$/i.test(x)).sort()) {
         const name = f.replace(/\.(vrma|fbx)$/i, '');
         if (found.has(name)) continue;
-        found.set(name, { name, url: root.url + sub + '/' + encodeURIComponent(f), idle: sub.endsWith('idle') });
+        found.set(name, { name, url: root.url + sub.split('/').map(encodeURIComponent).join('/') + '/' + encodeURIComponent(f), idle: sub.endsWith('/idle') });
       }
     }
   }
@@ -692,12 +750,14 @@ function ensureModelsFolder() {
     if (!fs.existsSync(note)) {
       fs.writeFileSync(note, [
         'Put her model in this folder: a .vrm (from VRoid), or a .glb / .gltf (with its .bin and textures folder).',
-        'The first .vrm found is used, otherwise the first .glb or .gltf.',
+        'Pick which model she uses under Settings > Appearance. A .vrm moves and plays clips;',
+        'a plain .glb / .gltf is shown as a static model that floats.',
         '',
         'Things she can hold (such as a can to drink from) go in the "props" folder.',
         '',
         'Animation clips (.vrma files, or Mixamo .fbx files) go in the "animations" folder: play them from her right-click menu.',
         'Clips in "animations\\idle" also play now and then on their own when idle animations are on.',
+        'Clips in "animations\\<model file name>" play only on that model; the rest are shared by every .vrm model.',
         '',
         'This folder is not touched when Project Makise updates. The public build never contains it.',
         'Check your model\'s license before sharing anything: many models forbid redistribution.',
@@ -956,8 +1016,10 @@ ipcMain.on('menu:show', () => {
       ]
     }] : []),
     { label: 'Idle animations', type: 'checkbox', checked: settings.idleGestures !== false, click: toggle('idleGestures') },
-    { label: 'Play gesture', submenu: gestures.map(([label, id]) => ({ label, click: send('ui:gesture', id) })) },
-    { label: 'Play animation', submenu: clipMenu(send) },
+    ...(isHumanoid() ? [   // gestures and clips need a VRM's skeleton; a static model only floats
+      { label: 'Play gesture', submenu: gestures.map(([label, id]) => ({ label, click: send('ui:gesture', id) })) },
+      { label: 'Play animation', submenu: clipMenu(send) }
+    ] : []),
     { label: 'Open models folder', click: () => { ensureModelsFolder(); shell.openPath(userModelsDir()); } },
     {
       label: updater && updater.status().state === 'ready' ? 'Restart to install update' : 'Check for updates...',

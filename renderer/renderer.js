@@ -705,6 +705,7 @@ async function loadModel() {
           VRMUtils.combineMorphs(vrm);
         }
         setupModel(vrm ? vrm.scene : gltf.scene, gltf.animations);
+        window.api.modelLoaded({ humanoid: !!vrm });   // so her menu only offers clips and gestures this model can play
         resolve(true);
       },
       undefined,
@@ -1470,14 +1471,16 @@ function frame(now = 0) {
   if (mixer) mixer.update(dt);
 
   const talking = state === 'talking';
-  const bob = vrm ? 0 : Math.sin(t * 1.6) * 0.02 + (talking ? Math.abs(Math.sin(t * 9)) * 0.025 : 0);
+  // A static model (a .glb/.gltf with no VRM skeleton) floats: a slow, uneven rise and fall with a gentle sway.
+  const bob = vrm ? 0 : Math.sin(t * 1.1) * 0.06 + 0.015 * wobble(t * 0.4, 60) + (talking ? Math.abs(Math.sin(t * 9)) * 0.025 : 0);
   pivot.position.y = bob;
+  pivot.rotation.x = vrm ? 0 : Math.sin(t * 1.1 - 0.9) * 0.025;   // tips a little as she rises and sinks
   pivot.position.x = pace.x * paceW;
   pivot.rotation.y = THREE.MathUtils.degToRad(settings.modelRotation || 0)
     + (vrm ? look.x * 0.06 : Math.sin(t * 0.7) * 0.05 + look.x * 0.2)
     + pace.yaw * paceW;
   tilt += ((state === 'thinking' ? 0.07 : 0) - tilt) * (1 - Math.exp(-dt * 6));
-  pivot.rotation.z = tilt;
+  pivot.rotation.z = tilt + (vrm ? 0 : Math.sin(t * 0.55) * 0.03);
 
   if (vrm) {
     breathPhase += dt * (1.45 + 0.25 * wobble(t * 0.3, 20));      // breathing is never perfectly regular
