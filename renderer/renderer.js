@@ -15,6 +15,7 @@ import { parseReply, createTagStripper } from './mood/tags.js';
 import { guessMood } from './mood/guess.js';
 import { createSectionSpeaker } from './mood/speaker.js';
 import { createMoodDirector, holdAfterReading, HOLD_AFTER_SPEECH } from './mood/director.js';
+import { faceValues, registerMoodExpressions } from './mood/faces.js';
 const { VRMLoaderPlugin, VRMUtils } = VRMNS;
 
 const $ = (id) => document.getElementById(id);
@@ -724,6 +725,16 @@ async function loadModel() {
           // One shared skeleton instead of one per mesh, and expressions merged into fewer morphs:
           // the same look, with much less work per frame.
           VRMUtils.combineSkeletons(gltf.scene);
+          // Before combineMorphs, which drops morphs no expression uses.
+          moodFaceNames = registerMoodExpressions(vrm, VRMNS, (mesh) => {
+            const a = gltf.parser.associations.get(mesh);
+            const m = a && gltf.parser.json.meshes[a.meshes];
+            return m && ((m.extras && m.extras.targetNames) || (m.primitives[0].extras && m.primitives[0].extras.targetNames)) || null;
+          });
+          // VRM 0.x models may name a preset in their own case ("Surprised"): look names up case-blind.
+          exprAlias = {};
+          for (const n of moodFaceNames) exprAlias[n.toLowerCase()] = n;
+          for (const n of Object.keys(exprAlias)) moodFaceNames.add(n);
           VRMUtils.combineMorphs(vrm);
         }
         setupModel(vrm ? vrm.scene : gltf.scene, gltf.animations);
@@ -1204,11 +1215,15 @@ let mouthAmp = 0;
 // Her mood (mood/director.js): set by mood tags in her replies, or from the right-click menu.
 const mood = createMoodDirector();
 let moodWeights = {};
+let moodFaceNames = new Set();   // expressions her model has, incl. the VRoid brow/eye/mouth shapes
+const moodFaceUsed = new Set();  // expressions the face code has set, so a faded mood is reset to 0
+let exprAlias = {};              // lower-case name -> the model's own spelling
 function setMood(name, t = clock.elapsedTime) {
   mood.set(name, t);
 }
 // Read-only peek for testing over the DevTools protocol (see CLAUDE.md "Testing").
-window.__makise = { get mood() { return mood.current; }, get weights() { return { ...moodWeights }; }, get state() { return state; } };
+window.__makise = { get mood() { return mood.current; }, get weights() { return { ...moodWeights }; }, get state() { return state; }, get vrm() { return vrm; },
+  set talk(v) { state = v ? 'talking' : 'idle'; } };   // `talk` lets a test hold her mouth moving
 window.api.on('ui:mood', (name) => {
   const t = clock.elapsedTime;
   setMood(name, t);
@@ -1711,12 +1726,20 @@ function frame(now = 0) {
       em.setValue('ee', syll * 0.2 * vowel(34));
       em.setValue('ih', syll * 0.15 * vowel(35));
       em.setValue('ou', syll * 0.15 * vowel(36));
-      em.setValue('happy', Math.max(0.25 * mouthAmp, 0.35 * swingAmp, 0.15 * paceW, 0.5 * drinkSmile) + 0.06 * Math.max(0, wobble(t * 0.1, 51)));
-      em.setValue('relaxed', (0.12 + 0.08 * wobble(t * 0.15, 50)) * (1 - inspPuzzle));   // a faint, slowly drifting expression
-      // Puzzled: a slight frown (brows drawn down) and, as she peers in, a flicker of surprise.
+      // Her own resting expressions, faded out as a mood takes over her face (mood/faces.js).
       const P = METER_TUNE.puzzled;
-      em.setValue('angry', 0.35 * P * inspPuzzle * (0.85 + 0.15 * wobble(t * 0.5, 52)));
-      em.setValue('surprised', 0.5 * P * inspSurprise);
+      const moodTotal = Math.min(1, Object.values(moodWeights).reduce((a, b) => a + b, 0));
+      const own = 1 - moodTotal;
+      const face = {
+        happy: own * (Math.max(0.25 * mouthAmp, 0.35 * swingAmp, 0.15 * paceW, 0.5 * drinkSmile) + 0.06 * Math.max(0, wobble(t * 0.1, 51))),
+        relaxed: own * (0.12 + 0.08 * wobble(t * 0.15, 50)) * (1 - inspPuzzle),   // a faint, slowly drifting expression
+        // Puzzled: a slight frown (brows drawn down) and, as she peers in, a flicker of surprise.
+        angry: own * 0.35 * P * inspPuzzle * (0.85 + 0.15 * wobble(t * 0.5, 52)),
+        surprised: own * 0.5 * P * inspSurprise
+      };
+      for (const [k, v] of Object.entries(faceValues(moodWeights, { mouthAmp, has: moodFaceNames }))) face[k] = (face[k] || 0) + v;
+      for (const k of moodFaceUsed) if (!(k in face)) face[k] = 0;   // a mood that has faded leaves nothing behind
+      for (const [k, v] of Object.entries(face)) { em.setValue(exprAlias[k.toLowerCase()] || k, Math.min(1, v)); moodFaceUsed.add(k); }
     }
     if (clips) {
       if (armCh.name !== 'clip' && clips.target > 0) clips.stop();   // a gesture or reply took over: blend back out
