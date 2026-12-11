@@ -639,22 +639,30 @@ function setupGestures() {
         return { target, opts: { orient: { dir, palm: inward }, wrist: true, elbowMin: 0.8, elbowDrop: 0.35,
           minElbowOut: halfSh * 0.85, handWeight: 1, shrug: 0.03 } };
       };
+      // tip turns the meter over about its own length (between her hands), so she can see its top, bottom and back;
+      // her hands keep a comfortable grip (gripTip) and the meter turns in her fingers past that.
       const angles = {
         A: { yaw: 0, tip: M.tipBack, roll: 0, shift: 0 },
         B: { yaw: M.turn, tip: M.tipBack * 0.5, roll: 0.1, shift: 0.04 },          // her right end turned away
-        C: { yaw: -M.turn * 0.8, tip: M.tipBack + 0.3, roll: -0.12, shift: 0.04 }  // the other way, tipped up to peer in
+        C: { yaw: -M.turn * 0.8, tip: M.tipBack + 0.3, roll: -0.12, shift: 0.04 }, // the other way, tipped up to peer in
+        D: { yaw: 0.15, tip: M.tipBack + 1.1, roll: 0, shift: 0.02, gripTip: M.tipBack + 0.5 },        // tubes toward her: looking down into them
+        E: { yaw: -0.1, tip: M.tipBack - 1.5, roll: 0.05, shift: 0.03, up: 0.06, gripTip: M.tipBack - 0.6 },   // turned forward and lifted: the underside
+        F: { yaw: 0.1, tip: M.tipBack + Math.PI, roll: 0, shift: 0.02, gripTip: M.tipBack + 0.6 },     // turned right over: the back
+        G: { yaw: M.endOn, tip: M.tipBack, roll: 0.15, shift: 0.07, up: 0.05 }                        // one end toward her eyes
       };
       const keys = {};
       for (const [key, a] of Object.entries(angles)) {
         const q = meterQ(a.yaw, a.tip, a.roll);
         const ax = { x: new V3(1, 0, 0).applyQuaternion(q), y: new V3(0, 1, 0).applyQuaternion(q), z: new V3(0, 0, 1).applyQuaternion(q) };
-        const C = headP.clone().addScaledVector(U, M.up).addScaledVector(F, M.forward + a.shift);
-        const hr = holdAt(C.clone().addScaledVector(ax.x, half), ax.x.clone().negate(), ax);
+        const C = headP.clone().addScaledVector(U, M.up + (a.up || 0)).addScaledVector(F, M.forward + a.shift);
+        const qg = a.gripTip !== undefined ? meterQ(a.yaw, a.gripTip, a.roll) : q;      // how her hands hold it
+        const gx = { x: ax.x, y: new V3(0, 1, 0).applyQuaternion(qg), z: new V3(0, 0, 1).applyQuaternion(qg) };
+        const hr = holdAt(C.clone().addScaledVector(ax.x, half), ax.x.clone().negate(), gx);
         const rres = solveArm('right', hr.target, hr.opts);
         applyArm('right', rres.p);
         const handR = n('rightHand');
         C.add(handR.getWorldPosition(new V3()).sub(hr.target));          // the meter goes where her right hand really is
-        const hl = holdAt(C.clone().addScaledVector(ax.x, -half), ax.x.clone(), ax);
+        const hl = holdAt(C.clone().addScaledVector(ax.x, -half), ax.x.clone(), gx);
         const lres = solveArm('left', hl.target, hl.opts);
         // Where the meter sits in her right hand, in the hand's own space.
         const local = handR.matrixWorld.clone().invert().multiply(new THREE.Matrix4().compose(C, q, new V3(1, 1, 1)));
@@ -1012,14 +1020,22 @@ const INSPECT_KEYS = [
   [2.3, 'A', 'A', 'A', 1, -0.22, 0.2, 0, 0.3, 0],          // bring it up into both hands
   [3.3, 'A', 'A', 'A', 1, -0.26, 0.7, 0, 0.8, 0],          // hm?
   [4.5, 'B', 'B', 'B', 1, -0.22, 0.5, -0.4, 0.6, 0],       // turn it to look at one end
-  [5.6, 'B', 'B', 'B', 1, -0.24, 0.6, -0.5, 0.8, 0],
-  [6.8, 'C', 'C', 'C', 1, -0.30, 0.3, 0.45, 0.5, 0.5],     // the other way, tipped up to peer in
-  [7.8, 'C', 'C', 'C', 1, -0.32, 0.8, 0.5, 0.9, 0.2],
-  [8.9, 'A', 'A', 'A', 1, -0.24, 1, 0, 1, 0],              // back to the front: a long, puzzled look
-  [10.0, 'A', 'A', 'A', 1, -0.22, 0.6, 0, 0.6, 0],
-  [11.1, 'Pocket', 'neutral', 'A', 1, -0.05, 0.1, 0, 0.2, 0],   // put it away
-  [11.4, 'Pocket', 'neutral', 'A', 0, 0, 0, 0, 0, 0],
-  [12.2, 'neutral', 'neutral', 'A', 0, 0, 0, 0, 0, 0]
+  [5.4, 'B', 'B', 'B', 1, -0.24, 0.6, -0.5, 0.8, 0],
+  [6.6, 'D', 'D', 'D', 1, -0.34, 0.3, 0, 0.6, 0],          // tip the tubes toward her and look down into them
+  [7.5, 'D', 'D', 'D', 1, -0.36, 0.5, 0.1, 0.8, 0],
+  [8.9, 'E', 'E', 'E', 1, -0.08, 0.4, 0, 0.5, 0.4],        // turn it forward and lift it to look underneath
+  [9.9, 'E', 'E', 'E', 1, -0.06, 0.7, -0.1, 0.9, 0.1],
+  [11.3, 'F', 'F', 'F', 1, -0.24, 0.3, 0, 0.6, 0.3],       // turn it right over to see the back
+  [12.3, 'F', 'F', 'F', 1, -0.26, 0.8, 0.1, 1, 0],
+  [13.7, 'C', 'C', 'C', 1, -0.30, 0.3, 0.45, 0.5, 0.5],    // the right way up again, the other end, peering in
+  [14.6, 'C', 'C', 'C', 1, -0.32, 0.8, 0.5, 0.9, 0.2],
+  [15.8, 'G', 'G', 'G', 1, -0.14, 0.4, -0.55, 0.7, 0],     // one end up to her eye, looking along it
+  [16.8, 'G', 'G', 'G', 1, -0.14, 0.6, -0.6, 0.9, 0],
+  [18.0, 'A', 'A', 'A', 1, -0.24, 1, 0, 1, 0],             // back to the front: a long, puzzled look
+  [19.2, 'A', 'A', 'A', 1, -0.22, 0.6, 0, 0.6, 0],
+  [20.3, 'Pocket', 'neutral', 'A', 1, -0.05, 0.1, 0, 0.2, 0],   // put it away
+  [20.6, 'Pocket', 'neutral', 'A', 0, 0, 0, 0, 0, 0],
+  [21.4, 'neutral', 'neutral', 'A', 0, 0, 0, 0, 0, 0]
 ];
 const INSPECT_LENGTH = INSPECT_KEYS[INSPECT_KEYS.length - 1][0];
 

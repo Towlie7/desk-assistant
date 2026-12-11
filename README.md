@@ -132,7 +132,8 @@ trademarks of their owners, so keep it to personal use on your own desktop.
 ## The Divergence Meter
 
 Now and then she takes a Divergence Meter out of her coat pocket, holds it in both hands and turns it over,
-puzzled, then puts it away (right-click > **Play gesture** > **Look over the Divergence Meter** to see it now).
+puzzled, then puts it away (right-click > **Play gesture** > **Look over the Divergence Meter** to see it now). She turns it every which way: each end, down into
+the tubes, underneath, over to the back, and up to her eye to look along it.
 It needs a model named like `divergence_meter.glb` in `models/props`; without one she skips this gesture.
 How she holds it, and how often, is in `METER_TUNE` and `INSPECT_EVERY` in `renderer/tuning.js`.
 
