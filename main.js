@@ -558,18 +558,28 @@ if (gotLock) {
     const okMonitor = globalShortcut.register('CommandOrControl+Alt+M', nextDisplay);
     if (!okMonitor) console.warn('Ctrl+Alt+M is already taken by another program, so the monitor shortcut is off.');
 
-    // Push-to-talk: she listens for one request without needing her name.
-    const okTalk = globalShortcut.register('CommandOrControl+Alt+V', () => {
-      if (!win || !settings.voiceInput || voiceParts().installer.status().state !== 'ready') return;
-      win.webContents.send('ui:pushToTalk');
-    });
-    if (!okTalk) console.warn('Ctrl+Alt+V is already taken by another program, so the push-to-talk shortcut is off.');
+    updateTalkShortcut();
 
     // Monitors being plugged in, removed or rearranged: keep her on a screen.
     for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, settleWindow);
 
     startCursorTracking();
   });
+}
+
+// Push-to-talk (Ctrl+Alt+V): she listens for one request without needing her name. Only taken while voice
+// input is on and installed, so the key stays free for other programs (Paste Special in Office) otherwise.
+const TALK_KEY = 'CommandOrControl+Alt+V';
+let talkKeyWarned = false;
+function updateTalkShortcut() {
+  const want = !!(settings.voiceInput && voiceParts().installer.status().state === 'ready');
+  const has = globalShortcut.isRegistered(TALK_KEY);
+  if (want && !has) {
+    const ok = globalShortcut.register(TALK_KEY, () => { if (win) win.webContents.send('ui:pushToTalk'); });
+    if (!ok && !talkKeyWarned) { talkKeyWarned = true; console.warn('Ctrl+Alt+V is already taken by another program, so the push-to-talk shortcut is off.'); }
+  } else if (!want && has) {
+    globalShortcut.unregister(TALK_KEY);
+  }
 }
 
 app.on('window-all-closed', () => app.quit());
@@ -589,6 +599,7 @@ ipcMain.handle('settings:save', async (_e, patch) => {
   const avatarBefore = (currentAvatar() || {}).file;
   settings = { ...settings, ...sanitizeSettings(patch || {}) };
   if (!settings.voiceInput && voice) voice.engine.stop();   // voice input off: free the speech engine at once
+  updateTalkShortcut();
   if (patch && typeof patch.updateRepo === 'string') {
     const raw = patch.updateRepo.trim();
     const repo = raw ? parseRepo(raw) : null;
@@ -652,9 +663,12 @@ let gpuCheck = null;
 const gpuAvailable = () => (gpuCheck = gpuCheck || hasNvidiaGpu());
 
 // After an install: can the engine really start, and on the GPU really use the graphics card?
-async function voiceSelfTest({ engine, serverExe, modelPath }) {
+async function voiceSelfTest({ engine, serverExe, modelPath, signal }) {
   const test = createWhisperEngine({ getPaths: () => ({ serverExe, modelPath, engine }), startTimeoutMs: 120000 });
+  // Cancel, or quitting the app, stops the test server too (a large GPU model can take a while to load).
+  if (signal) signal.addEventListener('abort', () => test.stop(), { once: true });
   try {
+    if (signal && signal.aborted) throw new Error('cancelled');
     await test.transcribe(silentWav(1000));
     const log = test.log();
     if (engine === 'gpu' && (!/CUDA0/.test(log) || /no kernel image|CUDA error/i.test(log))) {
@@ -684,6 +698,7 @@ async function voiceStatus() {
   return { ...voiceParts().installer.status(), gpuAvailable: await gpuAvailable(), sizes: voiceSizes() };
 }
 async function pushVoiceStatus() {
+  updateTalkShortcut();
   const s = await voiceStatus();
   for (const w of [win, settingsWin]) if (w && !w.isDestroyed()) w.webContents.send('voice:status', s);
 }
@@ -694,7 +709,7 @@ ipcMain.handle('voice:status', () => voiceStatus());
 ipcMain.handle('voice:install', async (_e, engine) => {
   if (engine !== 'gpu' && engine !== 'cpu') return { error: 'Unknown speech engine.' };
   const { installer, engine: eng } = voiceParts();
-  eng.stop();
+  await eng.stop();
   const run = installer.install(engine, sendVoiceProgress);
   pushVoiceStatus();
   try {
@@ -714,7 +729,7 @@ ipcMain.on('voice:cancel', () => { if (voice) voice.installer.cancel(); });
 
 ipcMain.handle('voice:remove', async () => {
   const { installer, engine } = voiceParts();
-  engine.stop();
+  await engine.stop();             // its files must be free before they can be deleted
   settings.voiceInput = false;     // the page stops listening when it sees this
   saveSettings();
   pushSettings();
@@ -740,7 +755,7 @@ ipcMain.handle('voice:chooseDir', async () => {
   const base = r.filePaths[0];
   // Picking the "Makise Voice" folder itself means its parent.
   const chosen = path.basename(base) === VOICE_FOLDER ? path.dirname(base) : base;
-  engine.stop();
+  await engine.stop();             // its files must be free before they can be moved
   try {
     await installer.move(path.join(chosen, VOICE_FOLDER), sendVoiceProgress);
   } catch (err) {

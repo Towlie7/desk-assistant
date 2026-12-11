@@ -212,3 +212,75 @@ test('silentWav is a valid 16 kHz mono WAV of the right length', () => {
   assert.equal(w.readUInt32LE(24), 16000);
   assert.equal(w.length, 44 + 32000);
 });
+
+// ---- review fixes
+
+function bothEngines() {
+  const GPU_BIN = zipOf('gbin2', { 'Release/whisper-server.exe': 'gpu-exe' });
+  const GPU_MODEL = Buffer.from('gpu-model');
+  const bodies = { ...BODIES, 'https://x/gbin.zip': GPU_BIN, 'https://x/gmodel.bin': GPU_MODEL };
+  const calls = [];
+  const fetch = async (url) => { calls.push(url); return new Response(bodies[url]); };
+  fetch.calls = calls;
+  const catalog = {
+    cpu: CATALOG.cpu,
+    gpu: [
+      item('whisper-bin-gpu', 'GPU program', 'https://x/gbin.zip', 'whisper-gpu', 'zip', GPU_BIN),
+      item('whisper-model-gpu', 'GPU model', 'https://x/gmodel.bin', 'gmodel.bin', 'none', GPU_MODEL),
+      CATALOG.cpu[2]
+    ]
+  };
+  return { fetch, catalog };
+}
+
+test('a full disk while saving a download is a plain problem, not a crash', async () => {
+  const { Writable } = require('stream');
+  const createWriteStream = () => new Writable({
+    write(chunk, enc, cb) { const e = new Error('ENOSPC: no space left on device, write'); e.code = 'ENOSPC'; cb(e); }
+  });
+  const inst = createVoiceInstaller({ dir, fetch: makeFetch(), catalog: CATALOG, runSelfTest: okSelfTest, createWriteStream });
+  await assert.rejects(inst.install('cpu', () => {}), /not enough (free )?disk space/i);
+  assert.equal(inst.status().state, 'problem');
+  assert.match(inst.status().message, /disk space/i);
+});
+
+test('a failed switch to the other engine keeps the working one, and does not fetch the shared model again', async () => {
+  const { fetch, catalog } = bothEngines();
+  const inst = createVoiceInstaller({
+    dir, fetch, catalog,
+    runSelfTest: async ({ engine }) => { if (engine === 'gpu') throw new Error('GPU not supported'); }
+  });
+  await inst.install('cpu', () => {});
+  await assert.rejects(inst.install('gpu', () => {}), /GPU not supported/);
+  const s = inst.status();
+  assert.equal(s.state, 'ready');
+  assert.equal(s.engine, 'cpu');
+  assert.match(s.message, /GPU not supported/);
+  assert.equal(fetch.calls.filter((u) => u === 'https://x/vosk.zip').length, 1);
+});
+
+test('cancel during the self-test stops it', async () => {
+  let sawAbort = false;
+  let inst;
+  inst = createVoiceInstaller({
+    dir, fetch: makeFetch(), catalog: CATALOG,
+    runSelfTest: ({ signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => { sawAbort = true; reject(new Error('stopped')); });
+      setImmediate(() => inst.cancel());
+    })
+  });
+  await assert.rejects(inst.install('cpu', () => {}), /cancelled/);
+  assert.ok(sawAbort);
+  assert.equal(inst.status().state, 'none');
+});
+
+test('move waits out a folder that is still briefly locked', { skip: process.platform !== 'win32' }, async () => {
+  const inst = createVoiceInstaller({ dir, fetch: makeFetch(), catalog: CATALOG, runSelfTest: okSelfTest });
+  await inst.install('cpu', () => {});
+  const fd = fs.openSync(path.join(dir, 'model.bin'), 'r');     // like a server that is still exiting
+  setTimeout(() => fs.closeSync(fd), 400);
+  const to = path.join(path.dirname(dir), 'elsewhere', 'Makise Voice');
+  await inst.move(to, () => {});
+  assert.ok(fs.existsSync(path.join(to, 'model.bin')));
+  assert.ok(!fs.existsSync(dir));
+});

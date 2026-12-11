@@ -10,11 +10,13 @@ const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
+const { pipeline } = require('stream/promises');
+const { Readable, Transform } = require('stream');
 
 const TAR = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');   // Windows' own tar reads zip
 
-function run(file, args) {
-  return new Promise((resolve, reject) => execFile(file, args, { windowsHide: true }, (err, stdout, stderr) =>
+function run(file, args, signal) {
+  return new Promise((resolve, reject) => execFile(file, args, { windowsHide: true, signal }, (err, stdout, stderr) =>
     err ? reject(new Error((stderr || err.message).toString().trim())) : resolve(stdout)));
 }
 
@@ -36,6 +38,10 @@ async function folderSize(root) {
   return total;
 }
 
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const NO_SPACE = 'There is not enough free disk space for the voice files. Free some space or choose another install location, then try again.';
+const plain = (err) => (err && err.code === 'ENOSPC') ? new Error(NO_SPACE) : err;
+
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 
 // One second (or any length) of silence as a 16 kHz 16-bit mono WAV: the engine self-test.
@@ -54,9 +60,9 @@ function hasNvidiaGpu() {
   return run('nvidia-smi', ['-L']).then((out) => /GPU \d/.test(out), () => false);
 }
 
-function createVoiceInstaller({ dir, fetch, catalog, runSelfTest }) {
+function createVoiceInstaller({ dir, fetch, catalog, runSelfTest, createWriteStream = fs.createWriteStream }) {
   let state = null;        // 'installing' | 'problem' | null (= work it out from the disk)
-  let message = '';
+  let message = '';        // why the last install failed (also shown while an older install still works)
   let abort = null;
 
   function status() {
@@ -68,7 +74,7 @@ function createVoiceInstaller({ dir, fetch, catalog, runSelfTest }) {
       const modelPath = path.join(dir, m.modelFile);
       const voskModel = path.join(dir, 'vosk', 'model.tar.gz');
       if ([serverExe, modelPath, voskModel].every((f) => fs.existsSync(f))) {
-        return { ...s, state: 'ready', engine: m.engine, serverExe, modelPath, voskModel };
+        return { ...s, state: 'ready', engine: m.engine, serverExe, modelPath, voskModel, message };
       }
     }
     if (state === 'problem') return { ...s, state, message };
@@ -81,26 +87,20 @@ function createVoiceInstaller({ dir, fetch, catalog, runSelfTest }) {
     const part = path.join(downloads, item.id + '.part');
     const hash = crypto.createHash('sha256');
     let size = 0;
-    const out = fs.createWriteStream(part);
     try {
       const res = await fetch(item.url, { signal: abort.signal });
       if (!res.ok) throw new Error(`Could not download the ${item.label} (HTTP ${res.status}).`);
-      for await (const chunk of res.body) {
-        hash.update(chunk);
-        size += chunk.length;
-        onBytes(chunk.length);
-        if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
-      }
-      await new Promise((resolve, reject) => out.end((err) => err ? reject(err) : resolve()));
+      const count = new Transform({
+        transform(chunk, enc, cb) { hash.update(chunk); size += chunk.length; onBytes(chunk.length); cb(null, chunk); }
+      });
+      await pipeline(Readable.fromWeb(res.body), count, createWriteStream(part), { signal: abort.signal });
       if (size !== item.size || hash.digest('hex') !== item.sha256) {
         throw new Error(`The ${item.label} download did not pass its check (it may be damaged or changed). Try again.`);
       }
       return part;
     } catch (err) {
-      out.destroy();
-      await new Promise((r) => out.once('close', r).once('error', r));
-      await fsp.rm(part, { force: true });
-      throw err;
+      await fsp.rm(part, { force: true }).catch(() => {});
+      throw plain(err);
     }
   }
 
@@ -110,15 +110,15 @@ function createVoiceInstaller({ dir, fetch, catalog, runSelfTest }) {
     if (item.unpack === 'none') { await fsp.rename(file, dest); return; }
     if (item.unpack === 'zip') {
       await fsp.mkdir(dest, { recursive: true });
-      await run(TAR, ['-xf', file, '-C', dest]);
+      await run(TAR, ['-xf', file, '-C', dest], abort.signal);
     } else {   // zip-to-targz
       const tmp = dest + '.tmp';
       await fsp.rm(tmp, { recursive: true, force: true });
       await fsp.mkdir(tmp, { recursive: true });
-      await run(TAR, ['-xf', file, '-C', tmp]);
+      await run(TAR, ['-xf', file, '-C', tmp], abort.signal);
       const top = (await fsp.readdir(tmp))[0];
       await fsp.mkdir(dest, { recursive: true });
-      await run(TAR, ['-czf', path.join(dest, 'model.tar.gz'), '-C', tmp, top]);
+      await run(TAR, ['-czf', path.join(dest, 'model.tar.gz'), '-C', tmp, top], abort.signal);
       await fsp.rm(tmp, { recursive: true, force: true });
     }
     await fsp.rm(file, { force: true });
@@ -134,8 +134,13 @@ function createVoiceInstaller({ dir, fetch, catalog, runSelfTest }) {
     const progressFile = path.join(dir, 'progress.json');
     try {
       await fsp.mkdir(dir, { recursive: true });
-      await fsp.rm(path.join(dir, 'installed.json'), { force: true });
+      // A working install stays usable (installed.json is only replaced at the end) and lends its shared files.
+      const before = readJson(path.join(dir, 'installed.json'));
       const done = new Set(readJson(progressFile) || []);
+      if (before && catalog[before.engine]) {
+        const have = new Set(catalog[before.engine].map((i) => i.file));
+        for (const i of items) if (have.has(i.file) && fs.existsSync(path.join(dir, i.file))) done.add(i.id);
+      }
       const total = items.reduce((n, i) => n + i.size, 0);
       let bytes = items.filter((i) => done.has(i.id)).reduce((n, i) => n + i.size, 0);
       const report = (step) => onProgress({ step, overall: Math.min(1, bytes / total) * 0.98 });
@@ -157,7 +162,8 @@ function createVoiceInstaller({ dir, fetch, catalog, runSelfTest }) {
       const serverExe = await findFile(path.join(dir, bin.file), 'whisper-server.exe');
       if (!serverExe) throw new Error('The speech engine download did not contain whisper-server.exe.');
       onProgress({ step: 'Testing the speech engine', overall: 0.99 });
-      await runSelfTest({ engine, serverExe, modelPath: path.join(dir, model.file) });
+      await runSelfTest({ engine, serverExe, modelPath: path.join(dir, model.file), signal: abort.signal });
+      if (abort.signal.aborted) throw new Error('cancelled');
       await fsp.writeFile(path.join(dir, 'installed.json'),
         JSON.stringify({ engine, serverExe: path.relative(dir, serverExe), modelFile: model.file }, null, 2));
       await fsp.rm(progressFile, { force: true });
@@ -171,8 +177,10 @@ function createVoiceInstaller({ dir, fetch, catalog, runSelfTest }) {
       onProgress({ step: 'Ready', overall: 1 });
     } catch (err) {
       const cancelled = abort.signal.aborted;
-      state = cancelled ? null : 'problem';
+      state = null;
       message = cancelled ? '' : err.message;
+      // Nothing usable on disk: it's a problem. An older install that still works stays ready, with the message.
+      if (!cancelled && status().state !== 'ready') state = 'problem';
       if (cancelled) throw new Error('cancelled');
       throw err;
     } finally {
@@ -198,15 +206,22 @@ function createVoiceInstaller({ dir, fetch, catalog, runSelfTest }) {
       if (fs.existsSync(newDir)) throw new Error('There is already a "Makise Voice" folder there. Remove or rename it first.');
       onProgress({ step: 'Moving the voice files', overall: 0 });
       try {
-        await fsp.rename(dir, newDir);     // same drive: instant
+        // Same drive: instant. A server that has just been stopped can hold its files for a moment: wait it out.
+        for (let i = 0; ; i++) {
+          try { await fsp.rename(dir, newDir); break; }
+          catch (err) {
+            if (!['EPERM', 'EBUSY', 'EACCES'].includes(err.code) || i >= 12) throw err;
+            await wait(250);
+          }
+        }
       } catch (err) {
-        if (err.code !== 'EXDEV') throw err;
+        if (err.code !== 'EXDEV') throw plain(err);
         try {
           await fsp.cp(dir, newDir, { recursive: true, errorOnExist: true });
           if (await folderSize(newDir) !== await folderSize(dir)) throw new Error('The copy is incomplete.');
         } catch (copyErr) {
           await fsp.rm(newDir, { recursive: true, force: true });
-          throw copyErr;
+          throw plain(copyErr);
         }
         await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       }

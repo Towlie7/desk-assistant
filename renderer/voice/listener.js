@@ -155,6 +155,7 @@ export function createListener({ api, onState, onText, onError, Vosk = globalThi
   }
 
   async function finish() {
+    if (!recording.frames.length) { giveUp(); return; }   // stopped before any sound arrived
     const { kind, frames } = recording;
     recording = null;
     setState('transcribing');
@@ -185,8 +186,12 @@ export function createListener({ api, onState, onText, onError, Vosk = globalThi
     setState(restState());
   }
 
+  // The mic failed: let it go, but keep the settings so the next push-to-talk tries again (no retry loop).
   function fail(message) {
-    stop();
+    gen++;
+    recording = null;
+    closeMic();
+    setState('off');
     onError(message);
   }
 

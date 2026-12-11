@@ -7,6 +7,7 @@ const quiet = () => new Float32Array(320);
 const tick = () => new Promise((r) => setImmediate(r));
 
 function rig({ transcripts = [], openFails = false } = {}) {
+  let fails = openFails;
   const log = { fed: [], warm: 0, wavs: [], texts: [], errors: [], states: [], opened: 0, closed: 0 };
   let onFrame = null;
   let recognizer = null;
@@ -29,7 +30,7 @@ function rig({ transcripts = [], openFails = false } = {}) {
     voiceTranscribe: (wav) => { log.wavs.push(wav); return new Promise((r) => pending.push(r)); }
   };
   const openAudio = async ({ onFrame: f }) => {
-    if (openFails) { const e = new Error('denied'); e.name = 'NotAllowedError'; throw e; }
+    if (fails) { const e = new Error('denied'); e.name = 'NotAllowedError'; throw e; }
     log.opened++; onFrame = f;
     return () => { log.closed++; onFrame = null; };
   };
@@ -43,7 +44,7 @@ function rig({ transcripts = [], openFails = false } = {}) {
   const frames = (make, n) => { for (let i = 0; i < n; i++) onFrame && onFrame(make()); };
   const talk = () => { frames(loud, 10); frames(quiet, 40); };   // some speech, then a pause
   const answer = async (text) => { await tick(); pending.shift()({ text }); await tick(); };
-  return { l, log, say, frames, talk, answer, transcripts, get micOpen() { return !!onFrame; } };
+  return { l, log, say, frames, talk, answer, transcripts, get micOpen() { return !!onFrame; }, setOpenFails: (v) => { fails = v; } };
 }
 
 test('her name starts a recording; Whisper confirms it and the request is sent without the name', async () => {
@@ -171,4 +172,29 @@ test('sound reaches the wake-word listener in 100 ms batches, with the moment be
   const after = r.log.fed.length;
   r.frames(quiet, 100);
   assert.equal(r.log.fed.length, after);
+});
+
+test('after a microphone error, push-to-talk tries the mic again (and name listening comes back)', async () => {
+  const r = rig({ openFails: true });
+  await r.l.start({ deviceId: '', wakeWords: true });
+  assert.equal(r.log.errors.length, 1);
+  r.setOpenFails(false);                   // plugged back in / allowed
+  await r.l.pushToTalk();
+  assert.equal(r.l.state, 'recording');
+  r.talk();
+  await r.answer('Hello there.');
+  assert.deepEqual(r.log.texts, ['Hello there.']);
+  assert.equal(r.l.state, 'idle');
+  assert.equal(r.micOpen, true);
+});
+
+test('push-to-talk pressed again before any sound arrives does not get stuck', async () => {
+  const r = rig();
+  await r.l.start({ deviceId: '', wakeWords: false });
+  await r.l.pushToTalk();
+  await r.l.pushToTalk();                  // no audio frame has arrived yet
+  await tick();
+  assert.deepEqual(r.log.errors, ["I didn't hear anything."]);
+  assert.equal(r.l.state, 'off');
+  assert.equal(r.micOpen, false);
 });

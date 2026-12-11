@@ -234,7 +234,7 @@
     $('vi-status').textContent = {
       none: 'Not installed. Everything runs on this PC: nothing you say leaves it.',
       installing: $('vi-status').dataset.step || 'Installing...',
-      ready: `Ready (${engineName(s.engine)}).`,
+      ready: `Ready (${engineName(s.engine)}).` + (s.message ? ` The switch did not work: ${s.message}` : ''),
       problem: 'Problem: ' + (s.message || 'something went wrong.')
     }[s.state] || '';
     $('vi-progress').hidden = !installing;
