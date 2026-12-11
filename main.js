@@ -6,6 +6,7 @@ const { pathToFileURL } = require('url');
 const sdk = require('@anthropic-ai/sdk');
 const Anthropic = sdk.default || sdk.Anthropic || sdk;
 const { createUpdater, parseRepo } = require('./updater');
+const { VOICE_DEFAULTS, sanitizeVoiceSettings } = require('./voice/settings');
 
 // Where releases are published. Used as the update repository unless she is given another one in Settings.
 // An installed build names it in resources/app-update.yml (written by electron-builder from build.publish, so the
@@ -80,7 +81,8 @@ const DEFAULTS = {
   framing: 'full',      // 'full' or 'upper'
   modelRotation: 0,     // degrees, fixes a model that faces the wrong way
   theme: 'amadeus',     // the look of her chat and settings: 'amadeus', 'divergence' or 'labcoat'
-  avatar: ''            // file name of the chosen model in the models folder; '' = the first .vrm (as before)
+  avatar: '',           // file name of the chosen model in the models folder; '' = the first .vrm (as before)
+  ...VOICE_DEFAULTS     // talking to her: see voice/settings.js
 };
 
 // ------------------------------------------------------------------ state
@@ -206,6 +208,7 @@ function sanitizeSettings(p) {
   }
   if (p.framing === 'full' || p.framing === 'upper') out.framing = p.framing;
   if (p.avatar === '' || (typeof p.avatar === 'string' && listAvatars().some((a) => a.file === p.avatar))) out.avatar = p.avatar;
+  Object.assign(out, sanitizeVoiceSettings(p));
   return out;
 }
 

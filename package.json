@@ -36,6 +36,7 @@
       "main.js",
       "preload.js",
       "updater.js",
+      "voice/**/*",
       "renderer/**/*",
       {
         "from": "node_modules/three/examples/jsm",
