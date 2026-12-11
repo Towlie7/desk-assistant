@@ -11,9 +11,10 @@ const MEMORY_TAGS = ['remember', 'forget', 'recall'];
 const TAG = /\[\s*(?:remember(?:\s+(f\d+))?\s*:\s*([^\]]*?)\s*|forget\s+(f\d+)\s*|recall\s*:\s*([^\]]*?)\s*)\]/gi;
 const MAX_HOLD = 400;   // an unclosed "[remember: ..." longer than this is just text
 
-// Is there visible text in s, ignoring whole [bracketed] parts and a trailing unclosed "[..."?
+// Is there visible text in s, ignoring whole [bracketed] parts (with the markdown or colon a model may
+// put around a mood tag, like *[thinking]* or [thinking]:) and a trailing unclosed "[..."?
 function hasVisible(s) {
-  return /\S/.test(s.replace(/\[[^\][]*\]/g, '').replace(/\[[^\]]*$/, ''));
+  return /\S/.test(s.replace(/[*_]*\[[^\][]*\][*_]*:?/g, '').replace(/[*_]*\[[^\]]*$/, ''));
 }
 
 function parseRecall(body) {
@@ -62,10 +63,17 @@ function couldBeMemoryTag(s) {
 // so an opening [recall: ...] never reaches the page; a trailing "[..." that could still become a
 // memory tag is held until it is clearly one or clearly not.
 function createMemoryStripper() {
-  let buf = '', started = false;
+  let buf = '', started = false, recalled = false;
 
   function push(delta) {
-    buf = (buf + String(delta)).replace(TAG, '');
+    if (recalled) return '';             // this reply is only a lookup: the answer comes in the next request
+    buf += String(delta);
+    if (!started && parseMemoryTags(buf).recall) {
+      recalled = true;
+      buf = '';
+      return '';
+    }
+    buf = buf.replace(TAG, '');
     if (!started) {
       if (!hasVisible(buf)) return '';
       started = true;
@@ -79,6 +87,7 @@ function createMemoryStripper() {
   }
 
   function end() {
+    if (recalled) return '';
     const out = buf.replace(TAG, '');
     buf = '';
     return out;

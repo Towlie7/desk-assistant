@@ -97,7 +97,7 @@ The main process removes these tags from the reply as it streams (see "Tag handl
 - **Facts:** a list showing each fact's text and date, each editable in place and with a delete button. "Add fact" lets the user type one. A count of facts not being sent, if any.
 - **Past conversations:** a list of sessions with date, time, message count and first line. Clicking one opens it read-only. Each has a delete button.
 - **Toggles:** "Remember things on her own" (auto-remember) and "Keep past conversations" (off = no new session files; the existing ones stay until deleted).
-- **"Clear all memory"** with a confirm dialog. It deletes `facts.json` and all session files.
+- **"Clear all memory"** with a confirm dialog. It deletes `facts.json` and all session files, and clears the current chat too (it still holds what was forgotten).
 - **"Open memory folder"** reveals it in Explorer.
 - New IPC follows the existing `settings:*` pattern: `memory:list`, `memory:saveFact`, `memory:deleteFact`, `memory:session`, `memory:deleteSession`, `memory:clear`, `memory:open`.
 

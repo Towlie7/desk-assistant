@@ -54,6 +54,19 @@ test('stripper holds an opening recall', () => {
   assert.ok(!end.includes('recall'));
 });
 
+test('stripper shows nothing after an opening recall, even if she keeps talking', () => {
+  const { outs, end } = run(['[thinking] [recall: book]', ' Let me look.']);
+  assert.deepEqual(outs, ['', '']);
+  assert.equal(end, '');
+});
+
+test('recall after a mood tag with markdown or a colon still counts', () => {
+  assert.deepEqual(parseMemoryTags('*[thinking]* [recall: book]').recall, { query: 'book' });
+  assert.deepEqual(parseMemoryTags('[thinking]: [recall: book]').recall, { query: 'book' });
+  const { outs, end } = run(['*[thinking]* ', '[recall: book]']);
+  assert.equal(outs.join('') + end, '');
+});
+
 test('stripper passes mood tags', () => {
   const { outs, end } = run(['[smug] Obviously.']);
   assert.equal(outs.join('') + end, '[smug] Obviously.');

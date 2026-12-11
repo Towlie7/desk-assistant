@@ -626,6 +626,10 @@ ipcMain.handle('memory:clear', async (e) => {
   });
   if (r.response !== 1) return false;
   memory().clearAll();
+  // The current chat goes too: it still holds what was just forgotten, and clearing it stops a reply
+  // that is still on its way from saving anything (chat:send checks chatEpoch before it saves).
+  clearHistory();
+  if (win) win.webContents.send('ui:cleared');
   return true;
 });
 ipcMain.on('memory:open', () => {
