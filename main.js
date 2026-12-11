@@ -86,6 +86,8 @@ let settings = { ...DEFAULTS };
 let win = null;
 let winSize = null;     // current window size, so dragging never changes it
 let expanded = false;   // is the chat open?
+let settingsWin = null; // the settings window, open beside her
+let settingsSide = 'left';
 let history = [];
 let chatEpoch = 0;      // bumps whenever the conversation is cleared
 let cursorTimer = null;
@@ -179,7 +181,8 @@ function publicSettings() {
 const validRegion = (r) => typeof r === 'string' && /^[a-z]{2}(-[a-z]+)+-\d{1,2}$/.test(r);
 
 function pushSettings() {
-  if (win && !win.isDestroyed()) win.webContents.send('settings:changed', publicSettings());
+  const s = publicSettings();
+  for (const w of [win, settingsWin]) if (w && !w.isDestroyed()) w.webContents.send('settings:changed', s);
 }
 
 // Accept only the settings we know about, with sane types and ranges.
@@ -226,6 +229,7 @@ function setWindowBounds(b) {
   win.setBounds(b);
   const got = win.getBounds();
   if (got.width !== b.width || got.height !== b.height) win.setBounds(b);
+  placeSettingsWindow();
 }
 
 // Resize the window for the current size setting and chat state, keeping its bottom-right corner in place
@@ -363,6 +367,87 @@ function createWindow() {
   win.loadURL('app://local/renderer/index.html');
 }
 
+// ------------------------------------------------------------------ settings window
+
+const SETTINGS_SIZE = { width: 820, height: 560 };
+const SETTINGS_GAP = 4;    // the page draws its own shadow inside the window, so this is the visible gap plus that margin
+
+// Beside her, on the side with room: left first (she usually stands at the right edge of the screen),
+// staying on the side it opened on while it fits, and always fully on her screen.
+function settingsBounds() {
+  const b = win.getBounds();
+  const wa = screen.getDisplayMatching(b).workArea;
+  const width = Math.min(SETTINGS_SIZE.width, wa.width);
+  const height = Math.min(SETTINGS_SIZE.height, wa.height);
+  const leftX = b.x - SETTINGS_GAP - width;
+  const rightX = b.x + b.width + SETTINGS_GAP;
+  const fitsLeft = leftX >= wa.x;
+  const fitsRight = rightX + width <= wa.x + wa.width;
+  if (settingsSide === 'left' && !fitsLeft && fitsRight) settingsSide = 'right';
+  else if (settingsSide === 'right' && !fitsRight && fitsLeft) settingsSide = 'left';
+  else if (!fitsLeft && !fitsRight) settingsSide = (b.x - wa.x) >= (wa.x + wa.width - b.x - b.width) ? 'left' : 'right';
+  let x = settingsSide === 'left' ? leftX : rightX;
+  // Bottom edges line up with hers, so the panel sits at her height rather than floating above her.
+  let y = b.y + b.height - height;
+  x = Math.min(Math.max(x, wa.x), wa.x + wa.width - width);
+  y = Math.min(Math.max(y, wa.y), wa.y + wa.height - height);
+  return { x: Math.round(x), y: Math.round(y), width, height };
+}
+
+function placeSettingsWindow() {
+  if (!settingsWin || settingsWin.isDestroyed() || !win || win.isDestroyed()) return;
+  settingsWin.setBounds(settingsBounds());
+}
+
+// opts.focus 'token': straight to the update token box (her updater asks for a new token there).
+function openSettingsWindow(opts) {
+  if (!win || win.isDestroyed()) return;
+  win.show();
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    placeSettingsWindow();
+    settingsWin.show();
+    settingsWin.focus();
+    if (opts) settingsWin.webContents.send('settings:focus', opts);
+    return;
+  }
+  const b = win.getBounds();
+  const wa = screen.getDisplayMatching(b).workArea;
+  settingsSide = (b.x - wa.x) >= (wa.x + wa.width - b.x - b.width) ? 'left' : 'right';
+  settingsWin = new BrowserWindow({
+    ...settingsBounds(),
+    parent: win,
+    show: false,
+    transparent: true,
+    frame: false,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    hasShadow: false,
+    skipTaskbar: true,
+    alwaysOnTop: !!settings.alwaysOnTop,
+    title: 'Project Makise Settings',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+  settingsWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  settingsWin.webContents.on('will-navigate', (e) => e.preventDefault());
+  settingsWin.once('ready-to-show', () => {
+    if (!settingsWin || settingsWin.isDestroyed()) return;
+    settingsWin.show();
+    settingsWin.focus();
+    if (opts) settingsWin.webContents.send('settings:focus', opts);
+  });
+  settingsWin.on('closed', () => { settingsWin = null; });
+  settingsWin.loadURL('app://local/renderer/settings.html');
+}
+
+function closeSettingsWindow() {
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.close();
+}
+
 // Her models live in a folder in your user data (not inside the program), so updating the program never
 // touches them. The public build contains none; the private build (npm run release:private) also carries the
 // project's models folder, used for anything this folder does not have.
@@ -434,13 +519,9 @@ if (gotLock) {
       getAutoUpdater: () => require('electron-updater').autoUpdater,
       getSettings: () => settings,
       getToken: getUpdateToken,
-      openSettings: () => {
-        if (!win || win.isDestroyed()) return;
-        win.show(); win.focus();
-        win.webContents.send('ui:openSettings', { focus: 'token' });
-      },
+      openSettings: () => openSettingsWindow({ focus: 'token' }),
       patchSettings: (patch) => { Object.assign(settings, patch); saveSettings(); },
-      notify: (s) => { if (win && !win.isDestroyed()) win.webContents.send('update:status', s); },
+      notify: (s) => { for (const w of [win, settingsWin]) if (w && !w.isDestroyed()) w.webContents.send('update:status', s); },
       log: (...a) => console.log('[update]', ...a)
     });
     updater.start();
@@ -511,6 +592,7 @@ ipcMain.handle('settings:save', async (_e, patch) => {
     }
   }
   saveSettings();
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.setAlwaysOnTop(!!settings.alwaysOnTop);
   if (win) {
     win.setAlwaysOnTop(!!settings.alwaysOnTop);
     applyWindowSize();
@@ -799,6 +881,18 @@ ipcMain.on('window:setClickThrough', (_e, through) => {
   else win.setIgnoreMouseEvents(false);
 });
 
+ipcMain.on('settings:open', () => openSettingsWindow());
+ipcMain.on('settings:close', closeSettingsWindow);
+// "Test voice" in Settings: she says it herself, so her mouth moves, with the voice settings on screen.
+ipcMain.on('voice:test', (_e, v) => {
+  if (!win || win.isDestroyed() || !v || typeof v !== 'object') return;
+  win.webContents.send('ui:testVoice', {
+    voiceName: typeof v.voiceName === 'string' ? v.voiceName : '',
+    voicePitch: Number(v.voicePitch) || 1.1,
+    voiceRate: Number(v.voiceRate) || 1.05
+  });
+});
+
 ipcMain.on('window:dragStart', beginDrag);
 ipcMain.on('window:dragMove', dragTo);
 ipcMain.on('window:dragEnd', endDrag);
@@ -819,10 +913,10 @@ ipcMain.on('menu:show', () => {
   ];
   Menu.buildFromTemplate([
     { label: 'Chat', click: send('ui:toggleChat') },
-    { label: 'Settings...', click: send('ui:openSettings') },
+    { label: 'Settings...', click: () => openSettingsWindow() },
     { type: 'separator' },
     { label: 'Voice replies', type: 'checkbox', checked: !!settings.voiceEnabled, click: toggle('voiceEnabled') },
-    { label: 'Always on top', type: 'checkbox', checked: !!settings.alwaysOnTop, click: toggle('alwaysOnTop', (v) => win && win.setAlwaysOnTop(v)) },
+    { label: 'Always on top', type: 'checkbox', checked: !!settings.alwaysOnTop, click: toggle('alwaysOnTop', (v) => { for (const w of [win, settingsWin]) if (w && !w.isDestroyed()) w.setAlwaysOnTop(v); }) },
     {
       label: 'Size',
       submenu: [0.75, 1, 1.25, 1.5, 1.75].map((k) => ({

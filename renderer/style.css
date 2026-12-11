@@ -46,17 +46,4 @@ button {
 button.quiet { background: var(--ink-2); color: var(--text); border: 1px solid var(--line); }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 
-#settings {
-  position: fixed; inset: 0; overflow-y: auto; padding: 18px;
-  background: rgba(21, 24, 33, 0.98); border: 1px solid var(--line); border-radius: 14px;
-  display: flex; flex-direction: column; gap: 12px;
-}
-#settings[hidden], #settings [hidden] { display: none; }
-#settings h2 { margin: 0 0 2px; font-size: 18px; }
-#settings label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); }
-#settings label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
-#settings label.check input { width: auto; }
-#settings small { color: var(--muted); }
-.row { display: flex; gap: 8px; }
-
 #inputRow button.icon { padding: 8px 10px; font-size: 16px; line-height: 1; }

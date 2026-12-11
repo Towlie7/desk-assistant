@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Project Makise Settings</title>
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <!-- Icons, drawn once and reused with <use>. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-ai" viewBox="0 0 24 24"><path d="M12 3l1.9 4.6L18.5 9.5 13.9 11.4 12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></symbol>
+    <symbol id="i-persona" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12.5h5"/></symbol>
+    <symbol id="i-voice" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
+    <symbol id="i-look" viewBox="0 0 24 24"><circle cx="12" cy="7" r="3.2"/><path d="M5.5 21c.6-4.4 3.1-7 6.5-7s5.9 2.6 6.5 7"/></symbol>
+    <symbol id="i-window" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M3 9h18"/><circle cx="6.3" cy="6.8" r=".4"/></symbol>
+    <symbol id="i-update" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4.5h-4.5"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  </svg>
+
+  <div id="panel">
+    <nav id="side">
+      <div class="brand">
+        <div class="mark">M</div>
+        <div>
+          <div class="brand-name">Project Makise</div>
+          <div class="brand-sub">Settings</div>
+        </div>
+      </div>
+      <div class="nav" role="tablist" aria-orientation="vertical">
+        <button class="tab" role="tab" data-page="ai"><svg><use href="#i-ai"/></svg>AI service</button>
+        <button class="tab" role="tab" data-page="persona"><svg><use href="#i-persona"/></svg>Personality</button>
+        <button class="tab" role="tab" data-page="voice"><svg><use href="#i-voice"/></svg>Voice</button>
+        <button class="tab" role="tab" data-page="look"><svg><use href="#i-look"/></svg>Appearance</button>
+        <button class="tab" role="tab" data-page="window"><svg><use href="#i-window"/></svg>Behaviour</button>
+        <button class="tab" role="tab" data-page="updates"><svg><use href="#i-update"/></svg>Updates<span id="updDot" class="dot" hidden></span></button>
+      </div>
+      <div class="side-foot" id="s-versionshort"></div>
+    </nav>
+
+    <main id="main">
+      <header id="head">
+        <div>
+          <h1 id="pageTitle"></h1>
+          <p id="pageSub"></p>
+        </div>
+        <button id="x" class="iconbtn" type="button" title="Close (Esc)" aria-label="Close"><svg><use href="#i-close"/></svg></button>
+      </header>
+
+      <div id="pages">
+        <!-- AI service -->
+        <section class="page" data-page="ai" data-title="AI service" data-sub="Which AI she talks through, and how to reach it.">
+          <div class="field">
+            <div class="label">Service</div>
+            <div id="providers" class="tiles" role="radiogroup" aria-label="AI service"></div>
+          </div>
+          <div class="card">
+            <label class="field" id="s-keyrow"><span class="label">API key</span>
+              <input id="s-key" type="password" placeholder="Paste your key" autocomplete="off" spellcheck="false">
+              <small id="s-keyhint"></small>
+            </label>
+            <label class="field"><span class="label">Model name</span>
+              <input id="s-model" type="text" spellcheck="false">
+              <small id="s-modelhint"></small>
+            </label>
+            <label class="field" id="s-regionrow"><span class="label">AWS region</span>
+              <input id="s-region" type="text" placeholder="us-east-1" autocomplete="off" spellcheck="false">
+              <small>Where your Bedrock access lives, for example us-east-1 or eu-central-1.</small>
+            </label>
+            <label class="field" id="s-urlrow"><span class="label">Service address (base URL)</span>
+              <input id="s-url" type="text" spellcheck="false">
+            </label>
+          </div>
+        </section>
+
+        <!-- Personality -->
+        <section class="page fill" data-page="persona" data-title="Personality" data-sub="How she thinks of herself and talks to you. Sent with every message.">
+          <label class="field grow"><span class="label">Personality prompt</span>
+            <textarea id="s-prompt" spellcheck="true"></textarea>
+            <small id="s-promptcount"></small>
+          </label>
+        </section>
+
+        <!-- Voice -->
+        <section class="page" data-page="voice" data-title="Voice" data-sub="Have her read her replies aloud.">
+          <div class="card">
+            <label class="switchrow">
+              <span><b>Speak replies aloud</b><small>She reads each answer as it arrives.</small></span>
+              <input id="s-voice" type="checkbox" class="switch">
+            </label>
+          </div>
+          <div class="card">
+            <label class="field"><span class="label">Voice</span>
+              <select id="s-voicename"></select>
+            </label>
+            <div class="grid2">
+              <label class="field"><span class="label">Pitch <output id="o-pitch"></output></span>
+                <input id="s-pitch" type="range" min="0.6" max="1.6" step="0.05">
+              </label>
+              <label class="field"><span class="label">Speed <output id="o-rate"></output></span>
+                <input id="s-rate" type="range" min="0.7" max="1.5" step="0.05">
+              </label>
+            </div>
+            <div class="actions">
+              <button id="s-testvoice" class="ghost" type="button"><svg><use href="#i-play"/></svg>Test voice</button>
+              <small>Plays with the settings above, without saving them.</small>
+            </div>
+          </div>
+        </section>
+
+        <!-- Appearance -->
+        <section class="page" data-page="look" data-title="Appearance" data-sub="Her size, framing and model.">
+          <div class="card">
+            <label class="field"><span class="label">Size <output id="o-scale"></output></span>
+              <input id="s-scale" type="range" min="0.6" max="1.8" step="0.05">
+              <small id="s-scalehint"></small>
+            </label>
+            <div class="field"><span class="label">Framing</span>
+              <div class="seg" role="radiogroup" aria-label="Framing">
+                <label><input type="radio" name="framing" value="full"><span>Full body</span></label>
+                <label><input type="radio" name="framing" value="upper"><span>Upper body</span></label>
+              </div>
+            </div>
+            <label class="field narrow"><span class="label">Turn model (degrees)</span>
+              <input id="s-rot" type="number" step="15">
+              <small>Use 180 if the model shows its back.</small>
+            </label>
+          </div>
+          <div class="card row-card">
+            <span><b>Models folder</b><small>Her model, props and animation clips live here.</small></span>
+            <button id="s-openmodels" class="ghost" type="button"><svg><use href="#i-folder"/></svg>Open folder</button>
+          </div>
+        </section>
+
+        <!-- Behaviour -->
+        <section class="page" data-page="window" data-title="Behaviour" data-sub="How she sits on your desktop.">
+          <div class="card list">
+            <label class="switchrow">
+              <span><b>Keep on top of other windows</b><small>She stays visible over everything else.</small></span>
+              <input id="s-top" type="checkbox" class="switch">
+            </label>
+            <label class="switchrow">
+              <span><b>Idle animations</b><small>Fidgeting and small gestures while she waits.</small></span>
+              <input id="s-idle" type="checkbox" class="switch">
+            </label>
+            <label class="switchrow">
+              <span><b>Click through empty space</b><small>Clicks around her reach the windows behind.</small></span>
+              <input id="s-through" type="checkbox" class="switch">
+            </label>
+          </div>
+        </section>
+
+        <!-- Updates -->
+        <section class="page" data-page="updates" data-title="Updates" data-sub="Where new versions come from.">
+          <div class="card status-card">
+            <div>
+              <b id="s-version"></b>
+              <small id="s-updatestatus"></small>
+            </div>
+            <div class="actions">
+              <button id="s-checkupdate" class="ghost" type="button"><svg><use href="#i-update"/></svg>Check now</button>
+              <button id="s-installupdate" class="primary" type="button" hidden>Restart to install</button>
+            </div>
+          </div>
+          <div class="card">
+            <label class="switchrow">
+              <span><b>Check for updates automatically</b><small id="s-updatemode"></small></span>
+              <input id="s-autoupdate" type="checkbox" class="switch">
+            </label>
+          </div>
+          <div class="card">
+            <label class="field"><span class="label">GitHub repository</span>
+              <input id="s-repo" type="text" placeholder="owner/name (blank = the official repository)" autocomplete="off" spellcheck="false">
+            </label>
+            <label class="field"><span class="label">Update token <em>only for a private repository</em></span>
+              <input id="s-token" type="password" placeholder="github_pat_..." autocomplete="off" spellcheck="false">
+              <small id="s-tokenhint"></small>
+            </label>
+            <div class="actions" id="s-cleartokenrow">
+              <button id="s-cleartoken" class="ghost danger" type="button">Remove saved token</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <footer id="foot">
+        <span id="s-status" role="status"></span>
+        <button id="s-close" class="ghost" type="button">Close</button>
+        <button id="s-save" class="primary" type="button"><svg><use href="#i-check"/></svg>Save</button>
+      </footer>
+    </main>
+  </div>
+
+  <script src="settings.js"></script>
+</body>
+</html>

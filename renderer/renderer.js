@@ -1197,7 +1197,7 @@ function armTarget(side, t) {
 }
 
 // <hover>
-// Click-through: the mouse only interacts with her (and the chat and settings panels), not with the
+// Click-through: the mouse only interacts with her (and the chat panel), not with the
 // transparent space around her. Each frame, after drawing, we look at the pixels under the cursor.
 function setThrough(through) {
   if (through === clickThrough) return;
@@ -1233,7 +1233,7 @@ function updateHover() {
 document.addEventListener('mousemove', (e) => {
   hover.x = e.clientX;
   hover.y = e.clientY;
-  hover.overPanel = !!(e.target.closest && e.target.closest('#chat, #settings'));
+  hover.overPanel = !!(e.target.closest && e.target.closest('#chat'));
   hover.dirty = true;
 });
 document.documentElement.addEventListener('mouseleave', () => { hover.dirty = false; setThrough(settings.clickThrough !== false); });
@@ -1576,178 +1576,16 @@ input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposi
 addMsg('bot', 'Hi. Click me any time, or press Ctrl+Alt+Space. Right-click for settings.').classList.add('empty');
 
 // ---------------------------------------------------------------- settings
-const panel = $('settings');
+// Settings open in their own window beside her (renderer/settings.html).
+$('gearBtn').addEventListener('click', () => window.api.openSettings());
 
-const MODEL_HINTS = {
-  claude: 'For example claude-sonnet-5-5, or claude-haiku-5-5 for a cheaper option.',
-  gemini: 'Pick a model your free tier includes (check Google AI Studio). Default: gemini-3.8-flash.',
-  groq: 'Enter a model name from Groq\'s model list.',
-  aws: 'Use a model ID or inference profile ID, for example global.anthropic.claude-haiku-5-5 (cheap and fast) or global.anthropic.claude-sonnet-5-5.',
-  ollama: 'The name of a model you have downloaded (run "ollama list" to see them).',
-  custom: 'The model name your service expects.'
-};
-let editingProvider = settings.provider;
-
-const KEY_HINTS = {
-  aws: 'Create one in the AWS console: Amazon Bedrock, then API keys.'
-};
-
-function showProvider(id) {
-  editingProvider = id;
-  const p = settings.providers[id];
-  $('s-provider').value = id;
-  $('s-key').value = '';
-  $('s-keyrow').hidden = id === 'ollama';
-  $('s-keyhint').textContent = (p.hasKey ? 'A key is saved. Leave blank to keep it.' : 'No key saved yet.') +
-    (KEY_HINTS[id] ? ' ' + KEY_HINTS[id] : '');
-  $('s-model').value = p.model;
-  $('s-modelhint').textContent = MODEL_HINTS[id] || '';
-  $('s-url').value = p.baseUrl;
-  $('s-urlrow').hidden = !(id === 'ollama' || id === 'custom');
-  $('s-regionrow').hidden = id !== 'aws';
-  $('s-region').value = p.region || '';
-}
-
-function fillVoices() {
-  const sel = $('s-voicename');
-  const voices = speechSynthesis.getVoices();
-  const isEn = (v) => /^en[-_]/i.test(v.lang);
-  sel.innerHTML = '';
-  const auto = document.createElement('option');
-  auto.value = '';
-  auto.textContent = 'Automatic (best female English voice)';
-  sel.appendChild(auto);
-  [...voices].sort((a, b) => (isEn(b) - isEn(a)) || a.name.localeCompare(b.name)).forEach((v) => {
-    const o = document.createElement('option');
-    o.value = v.name;
-    o.textContent = v.name + ' (' + v.lang + ')';
-    sel.appendChild(o);
-  });
-  sel.value = settings.voiceName || '';
-}
-if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => { if (!$('settings').hidden) fillVoices(); };
-
-function updateScaleHint() {
-  const want = Number($('s-scale').value);
-  const max = settings.maxScale || want;
-  $('s-scalehint').textContent = Math.round(want * 100) + '%' +
-    (want > max + 0.01 ? ' (your screen only has room for ' + Math.round(max * 100) + '%)' : '');
-}
-$('s-scale').addEventListener('input', updateScaleHint);
-$('gearBtn').addEventListener('click', openSettings);
-
-// ---- updates
-function showUpdateStatus(s) {
-  settings.updateStatus = s;
-  $('s-updatestatus').textContent = s && s.message ? s.message : '';
-  $('s-installupdate').hidden = !(s && s.state === 'ready');
-}
-window.api.on('update:status', showUpdateStatus);
-$('s-checkupdate').addEventListener('click', async () => {
-  $('s-updatestatus').textContent = 'Checking for updates...';
-  // Save what is typed first, so the check uses it.
-  const saved = await window.api.saveSettings({ autoUpdate: $('s-autoupdate').checked, updateRepo: $('s-repo').value, updateToken: $('s-token').value });
-  if (saved && saved.error) { $('s-updatestatus').textContent = saved.error; return; }
-  settings = saved; showTokenState();
-  $('s-repo').value = settings.updateRepo || '';
-  showUpdateStatus(await window.api.checkForUpdates());
-});
-$('s-installupdate').addEventListener('click', () => window.api.installUpdate());
-// The token itself never comes back from the main process: only whether one is saved.
-function showTokenState() {
-  $('s-token').value = '';
-  $('s-tokenhint').textContent = settings.hasUpdateToken
-    ? 'A token is saved. Leave blank to keep it.'
-    : 'Not needed for a public repository. For a private one: a GitHub fine-grained token with read-only Contents access to it. ' +
-      'Saving one while the repository above is the official one switches it to the matching -private repository.';
-  $('s-cleartoken').hidden = !settings.hasUpdateToken;
-}
-$('s-cleartoken').addEventListener('click', async () => {
-  const res = await window.api.saveSettings({ clearUpdateToken: true });
-  if (res && !res.error) { settings = res; showTokenState(); }
-});
-$('s-openmodels').addEventListener('click', () => window.api.openModelsFolder());
-
-function fillSettings() {
-  showProvider(settings.provider);
-  $('s-prompt').value = settings.systemPrompt;
-  $('s-voice').checked = !!settings.voiceEnabled;
-  fillVoices();
-  $('s-pitch').value = settings.voicePitch || 1.1;
-  $('s-rate').value = settings.voiceRate || 1.05;
-  $('s-top').checked = !!settings.alwaysOnTop;
-  $('s-idle').checked = settings.idleGestures !== false;
-  $('s-through').checked = settings.clickThrough !== false;
-  $('s-scale').value = settings.modelScale || 1;
-  $('s-autoupdate').checked = settings.autoUpdate !== false;
-  $('s-repo').value = settings.updateRepo || '';
-  showTokenState();
-  $('s-version').textContent = 'Version ' + (settings.appVersion || '?') + ' - ' +
-    (settings.updateMode === 'auto' ? 'updates download and install for you' : 'updates open the download page for you');
-  showUpdateStatus(settings.updateStatus);
-  updateScaleHint();
-  $('s-framing').value = settings.framing;
-  $('s-rot').value = settings.modelRotation;
-  $('s-status').textContent = '';
-}
-$('s-testvoice').addEventListener('click', () => {
-  // Preview with the values currently on screen, without saving.
+// "Test voice" in Settings: she says it with the voice settings on screen there, without saving them.
+window.api.on('ui:testVoice', (v) => {
   const saved = { n: settings.voiceName, p: settings.voicePitch, r: settings.voiceRate };
-  settings.voiceName = $('s-voicename').value;
-  settings.voicePitch = $('s-pitch').value;
-  settings.voiceRate = $('s-rate').value;
+  settings.voiceName = v.voiceName; settings.voicePitch = v.voicePitch; settings.voiceRate = v.voiceRate;
   speak('Hello. This is how I sound. Is this voice okay?');
   settings.voiceName = saved.n; settings.voicePitch = saved.p; settings.voiceRate = saved.r;
 });
-$('s-provider').addEventListener('change', (e) => showProvider(e.target.value));
-
-// opts.focus 'token': straight to the update token box (her updater asks for a new token there).
-function openSettings(opts) {
-  window.api.setExpanded(true);
-  chat.hidden = false; chatOpen = true;
-  fillSettings();
-  panel.hidden = false;
-  if (opts && opts.focus === 'token') {
-    const box = $('s-token');
-    box.scrollIntoView({ block: 'center' });
-    box.focus();
-    $('s-tokenhint').textContent = 'Paste a new token here, then press Check for updates now.';
-  }
-}
-
-$('s-save').addEventListener('click', async () => {
-  const res = await window.api.saveSettings({
-    provider: $('s-provider').value,
-    providerConfig: {
-      id: editingProvider,
-      apiKey: $('s-key').value,
-      model: $('s-model').value,
-      baseUrl: $('s-url').value,
-      region: $('s-region').value
-    },
-    systemPrompt: $('s-prompt').value,
-    voiceEnabled: $('s-voice').checked,
-    voiceName: $('s-voicename').value,
-    voicePitch: Number($('s-pitch').value) || 1.1,
-    voiceRate: Number($('s-rate').value) || 1.05,
-    alwaysOnTop: $('s-top').checked,
-    idleGestures: $('s-idle').checked,
-    clickThrough: $('s-through').checked,
-    autoUpdate: $('s-autoupdate').checked,
-    updateRepo: $('s-repo').value,
-    updateToken: $('s-token').value,
-    modelScale: Number($('s-scale').value) || 1,
-    framing: $('s-framing').value,
-    modelRotation: Number($('s-rot').value) || 0
-  });
-  if (res.error) { $('s-status').textContent = res.error; return; }
-  settings = res;
-  showProvider(editingProvider);
-  showTokenState();
-  $('s-repo').value = settings.updateRepo || '';
-  $('s-status').textContent = 'Saved.';
-});
-$('s-close').addEventListener('click', () => { panel.hidden = true; });
 
 window.api.on('settings:changed', (s) => {
   settings = s;
@@ -1757,5 +1595,4 @@ window.api.on('settings:changed', (s) => {
 });
 window.api.on('cursor', (c) => { lookTarget.x = c.x; lookTarget.y = c.y; attention.lastCursorAt = clock.elapsedTime; });
 window.api.on('ui:toggleChat', () => toggleChat());
-window.api.on('ui:openSettings', openSettings);
 window.api.on('ui:cleared', () => { log.innerHTML = ''; });
