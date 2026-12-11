@@ -95,3 +95,7 @@ export const MAX_FPS = 60;
 // How tightly her fingers close around the can. 1 wraps them round it; raise it (1.2) for a tighter grip,
 // lower it (0.8) for a looser one. If her fingers sink into the can, lower this or raise DRINK_TUNE.gripPalm.
 export const GRIP_CURL = 1;
+
+// Thinking (hand to chin): where her wrist goes, from her head bone, in metres. Raise `up` if her fingers
+// stop short of her chin; lower it if her hand covers her mouth. `forward` moves the hand out from her face.
+export const CHIN_TUNE = { up: -0.12, forward: 0.1 };
