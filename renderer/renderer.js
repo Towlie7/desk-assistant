@@ -11,6 +11,10 @@ import { ArmKeepOut } from './keepout.js';
 import * as chrome from './chrome.js';
 import { createListener } from './voice/listener.js';
 import { createSendQueue } from './voice/queue.js';
+import { parseReply, createTagStripper } from './mood/tags.js';
+import { guessMood } from './mood/guess.js';
+import { createSectionSpeaker } from './mood/speaker.js';
+import { createMoodDirector, holdAfterReading, HOLD_AFTER_SPEECH } from './mood/director.js';
 const { VRMLoaderPlugin, VRMUtils } = VRMNS;
 
 const $ = (id) => document.getElementById(id);
@@ -1197,6 +1201,20 @@ const shiftSpr = { x: 0, v: 0 };
 let breathPhase = 0;
 let mouthAmp = 0;
 
+// Her mood (mood/director.js): set by mood tags in her replies, or from the right-click menu.
+const mood = createMoodDirector();
+let moodWeights = {};
+function setMood(name, t = clock.elapsedTime) {
+  mood.set(name, t);
+}
+// Read-only peek for testing over the DevTools protocol (see CLAUDE.md "Testing").
+window.__makise = { get mood() { return mood.current; }, get weights() { return { ...moodWeights }; }, get state() { return state; } };
+window.api.on('ui:mood', (name) => {
+  const t = clock.elapsedTime;
+  setMood(name, t);
+  mood.release(t, 6);      // a preview: hold it a few seconds, then back to neutral
+});
+
 // Her whole body takes part in a gesture, not just the arm: chest up with hands on hips, chest out and chin up
 // with hands behind her back, a slight forward curl and a glance down at clasped hands, the head tipping into
 // the hand that brushes her hair. Values in radians; positive lean = chest up and back, positive headX = chin up,
@@ -1519,6 +1537,7 @@ function frame(now = 0) {
 
   const dt = Math.min(clock.getDelta(), 0.1);   // cap, so a stalled frame can never blow up the physics
   const t = clock.elapsedTime;
+  moodWeights = mood.update(t, dt);
   updateAttention(t, dt);
   updatePace(dt, t);
   if (mixer) mixer.update(dt);
@@ -1796,31 +1815,50 @@ function getVoice() {
   return pickDefaultVoice(voices);
 }
 
-let currentUtterance = null;
-function speak(text) {
-  if (!('speechSynthesis' in window)) return;
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  currentUtterance = u;
-  const voice = getVoice();
-  if (voice) { u.voice = voice; u.lang = voice.lang; }
-  u.pitch = Number(settings.voicePitch) || 1.1;
-  u.rate = Number(settings.voiceRate) || 1.05;
-  u.onstart = () => { listener.pause(); if (currentUtterance === u) state = 'talking'; };   // she must not hear herself
-  u.onend = u.onerror = () => {
-    if (currentUtterance === u) listener.resume();
-    if (currentUtterance === u && !busy) state = 'idle';   // not if she is already thinking about the next message
+// A reply is spoken one mood section at a time (mood/speaker.js), so each mood starts with its words.
+const speaker = 'speechSynthesis' in window ? createSectionSpeaker({
+  synth: speechSynthesis,
+  makeUtterance: (text) => {
+    const u = new SpeechSynthesisUtterance(text);
+    const voice = getVoice();
+    if (voice) { u.voice = voice; u.lang = voice.lang; }
+    u.pitch = Number(settings.voicePitch) || 1.1;
+    u.rate = Number(settings.voiceRate) || 1.05;
+    return u;
+  }
+}) : null;
+let speechRun = null, speechToken = null;
+function speak(text, sections = [{ mood: null, text }]) {
+  if (!speaker) return;
+  const token = speechToken = {};          // only the newest reply may touch the listener and her state
+  const finish = () => {
+    if (speechToken !== token) return;
+    speechToken = null;
+    listener.resume();
+    if (!busy) state = 'idle';             // not if she is already thinking about the next message
+    if (mood.current !== 'neutral') mood.release(clock.elapsedTime, HOLD_AFTER_SPEECH);
   };
-  speechSynthesis.speak(u);
+  speechRun = speaker.speak(sections, {
+    onStart: () => { if (speechToken !== token) return; listener.pause(); state = 'talking'; },   // she must not hear herself
+    onSection: (i, m) => { if (speechToken === token && m) setMood(m); },
+    onEnd: finish
+  });
+  if (!sections.some((s) => s.text && s.text.trim())) finish();   // nothing to say
 }
 
-let streamEl = null;
+let streamEl = null, streamStrip = null;
 window.api.on('chat:delta', (t) => {
-  if (!streamEl) return;
-  if (streamEl.textContent === '...') streamEl.textContent = '';
-  streamEl.textContent += t;
+  if (!streamEl || !streamStrip) return;
+  const { text, moods } = streamStrip.push(t);   // mood tags never show
+  if (text) {
+    if (streamEl.textContent === '...') streamEl.textContent = '';
+    streamEl.textContent += text;
+  }
   log.scrollTop = log.scrollHeight;
-  if (!settings.voiceEnabled) state = 'talking';
+  if (!settings.voiceEnabled) {
+    state = 'talking';
+    if (settings.moods !== false) for (const m of moods) setMood(m.mood);   // voice off: as the words appear
+  }
 });
 
 // Typed and spoken messages both come through here, and go to her one at a time.
@@ -1843,6 +1881,7 @@ async function sendNow({ text, el }) {
   el.classList.remove('waiting');
   busy = true;
   streamEl = addMsg('bot', '...');
+  streamStrip = createTagStripper();
   state = 'thinking';
   chrome.thinking(true);
 
@@ -1859,12 +1898,24 @@ async function sendNow({ text, el }) {
     streamEl.remove();
     addMsg('err', res.error);
     state = 'idle';
+    mood.clear();
   } else {
-    streamEl.textContent = res.text;
-    if (settings.voiceEnabled) speak(res.text);
-    else setTimeout(() => { if (!busy) state = 'idle'; }, 600);
+    // Mood sections: from her tags, or a guess for any text that came without one.
+    const moodsOn = settings.moods !== false;
+    const { sections } = parseReply(res.text);
+    const parts = sections.map((s) => ({ mood: moodsOn ? s.mood || guessMood(s.text) : null, text: s.text }));
+    const shown = parts.map((s) => s.text).join(' ');
+    streamEl.textContent = shown || '...';
+    if (settings.voiceEnabled) speak(shown, parts);
+    else {
+      const last = parts[parts.length - 1];
+      if (last && last.mood) setMood(last.mood);
+      if (mood.current !== 'neutral') mood.release(clock.elapsedTime, holdAfterReading(shown.length));
+      setTimeout(() => { if (!busy) state = 'idle'; }, 600);
+    }
   }
   streamEl = null;
+  streamStrip = null;
   log.scrollTop = log.scrollHeight;
 }
 
@@ -1890,7 +1941,8 @@ window.api.on('settings:changed', (s) => {
   chrome.applyTheme(s.theme);
   applyFraming();
   applyScale(s.effectiveScale || 1);
-  if (!s.voiceEnabled) speechSynthesis.cancel();
+  if (!s.voiceEnabled) { if (speechRun) speechRun.cancel(); speechSynthesis.cancel(); }
+  if (s.moods === false) mood.clear();
   applyVoiceInput();
 });
 window.api.on('cursor', (c) => { lookTarget.x = c.x; lookTarget.y = c.y; attention.lastCursorAt = clock.elapsedTime; });
