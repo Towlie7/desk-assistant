@@ -337,6 +337,7 @@
     showVoice(vstatus);
     $('s-top').checked = !!settings.alwaysOnTop;
     $('s-idle').checked = settings.idleGestures !== false;
+    $('s-moods').checked = settings.moods !== false;
     $('s-through').checked = settings.clickThrough !== false;
     $('s-scale').value = settings.modelScale || 1;
     for (const r of document.querySelectorAll('input[name=framing]')) r.checked = r.value === settings.framing;
@@ -398,6 +399,7 @@
         micDeviceId: $('vi-mic').value,
         alwaysOnTop: $('s-top').checked,
         idleGestures: $('s-idle').checked,
+        moods: $('s-moods').checked,
         clickThrough: $('s-through').checked,
         autoUpdate: $('s-autoupdate').checked,
         updateRepo: $('s-repo').value,

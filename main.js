@@ -7,6 +7,7 @@ const sdk = require('@anthropic-ai/sdk');
 const Anthropic = sdk.default || sdk.Anthropic || sdk;
 const { createUpdater, parseRepo } = require('./updater');
 const { VOICE_DEFAULTS, sanitizeVoiceSettings } = require('./voice/settings');
+const { MOOD_NAMES, buildSystemText } = require('./mood/prompt');
 const { createVoiceInstaller, silentWav, hasNvidiaGpu } = require('./voice/installer');
 const { createWhisperEngine } = require('./voice/engine');
 const voiceCatalog = require('./voice/catalog');
@@ -77,6 +78,7 @@ const DEFAULTS = {
   voiceRate: 1.05,
   alwaysOnTop: true,
   idleGestures: true,
+  moods: true,          // her face and body follow the mood of what she says (mood tags, see mood/prompt.js)
   autoUpdate: true,     // check GitHub for new versions in the background
   updateRepo: DEFAULT_UPDATE_REPO,   // where new versions are published, as owner/name
   updateTokenEnc: '',   // a read-only GitHub token for a private update repository, encrypted like the API keys
@@ -200,7 +202,7 @@ function sanitizeSettings(p) {
   const out = {};
   if (typeof p.provider === 'string' && settings.providers[p.provider]) out.provider = p.provider;
   if (typeof p.systemPrompt === 'string') out.systemPrompt = p.systemPrompt.slice(0, 4000);
-  for (const k of ['voiceEnabled', 'alwaysOnTop', 'idleGestures', 'clickThrough', 'autoUpdate']) {
+  for (const k of ['voiceEnabled', 'alwaysOnTop', 'idleGestures', 'moods', 'clickThrough', 'autoUpdate']) {
     if (typeof p[k] === 'boolean') out[k] = p[k];
   }
   if (typeof p.voiceName === 'string') out.voiceName = p.voiceName;
@@ -967,8 +969,7 @@ function trimHistory() {
 }
 
 function systemText(cfg) {
-  return settings.systemPrompt +
-    `\n\n(For reference only: you are running on the model "${cfg.model}" via ${cfg.label}. Mention this only if asked.)`;
+  return buildSystemText(settings.systemPrompt, cfg, settings.moods !== false);
 }
 
 async function chatClaude(key, cfg, onDelta) {
@@ -1193,8 +1194,10 @@ ipcMain.on('menu:show', () => {
       ]
     }] : []),
     { label: 'Idle animations', type: 'checkbox', checked: settings.idleGestures !== false, click: toggle('idleGestures') },
+    { label: 'Moods', type: 'checkbox', checked: settings.moods !== false, click: toggle('moods') },
     ...(isHumanoid() ? [   // gestures and clips need a VRM's skeleton; a static model only floats
       { label: 'Play gesture', submenu: gestures.map(([label, id]) => ({ label, click: send('ui:gesture', id) })) },
+      { label: 'Play mood', submenu: MOOD_NAMES.filter((n) => n !== 'neutral').map((n) => ({ label: n[0].toUpperCase() + n.slice(1), click: send('ui:mood', n) })) },
       { label: 'Play animation', submenu: clipMenu(send) }
     ] : []),
     { label: 'Open models folder', click: () => { ensureModelsFolder(); shell.openPath(userModelsDir()); } },
