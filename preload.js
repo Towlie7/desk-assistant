@@ -2,7 +2,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 // Messages the main process may push to the page.
-const EVENTS = ['cursor', 'chat:delta', 'settings:changed', 'ui:toggleChat', 'ui:cleared', 'ui:testVoice', 'settings:focus', 'ui:gesture', 'ui:clip', 'update:status'];
+const EVENTS = ['cursor', 'chat:delta', 'settings:changed', 'ui:toggleChat', 'ui:cleared', 'ui:testVoice', 'settings:focus', 'ui:gesture', 'ui:clip', 'update:status', 'voice:progress', 'voice:status', 'ui:pushToTalk'];
 
 contextBridge.exposeInMainWorld('api', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -20,6 +20,13 @@ contextBridge.exposeInMainWorld('api', {
   testVoice: (v) => ipcRenderer.send('voice:test', v),
   openModelsFolder: () => ipcRenderer.send('models:open'),
   send: (text) => ipcRenderer.invoke('chat:send', text),
+  voiceStatus: () => ipcRenderer.invoke('voice:status'),
+  voiceInstall: (engine) => ipcRenderer.invoke('voice:install', engine),
+  voiceCancel: () => ipcRenderer.send('voice:cancel'),
+  voiceRemove: () => ipcRenderer.invoke('voice:remove'),
+  voiceChooseDir: () => ipcRenderer.invoke('voice:chooseDir'),
+  voiceWarm: () => ipcRenderer.send('voice:warm'),
+  voiceTranscribe: (wav) => ipcRenderer.invoke('voice:transcribe', wav),
   setExpanded: (v) => ipcRenderer.send('window:setExpanded', v),
   dragStart: () => ipcRenderer.send('window:dragStart'),
   dragMove: () => ipcRenderer.send('window:dragMove'),

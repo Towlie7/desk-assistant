@@ -7,6 +7,9 @@ const sdk = require('@anthropic-ai/sdk');
 const Anthropic = sdk.default || sdk.Anthropic || sdk;
 const { createUpdater, parseRepo } = require('./updater');
 const { VOICE_DEFAULTS, sanitizeVoiceSettings } = require('./voice/settings');
+const { createVoiceInstaller, silentWav, hasNvidiaGpu } = require('./voice/installer');
+const { createWhisperEngine } = require('./voice/engine');
+const voiceCatalog = require('./voice/catalog');
 
 // Where releases are published. Used as the update repository unless she is given another one in Settings.
 // An installed build names it in resources/app-update.yml (written by electron-builder from build.publish, so the
@@ -469,6 +472,14 @@ function resolveAppPath(urlString) {
   try {
     const rel = decodeURIComponent(new URL(urlString).pathname).replace(/^\/+/, '');
     const first = rel.split('/')[0];
+    if (first === 'voicedata') {   // the wake-word model, from wherever the voice files were installed
+      const inner = rel.slice('voicedata'.length).replace(/^\/+/, '');
+      if (!inner) return null;
+      const base = path.join(voiceDirPath(), 'vosk');
+      const full = path.resolve(base, inner);
+      const inside = path.relative(base, full);
+      return !inside || inside.startsWith('..') || path.isAbsolute(inside) ? null : full;
+    }
     if (first === 'usermodels') {
       const inner = rel.slice('usermodels'.length).replace(/^\/+/, '');
       if (!inner) return null;
@@ -547,6 +558,13 @@ if (gotLock) {
     const okMonitor = globalShortcut.register('CommandOrControl+Alt+M', nextDisplay);
     if (!okMonitor) console.warn('Ctrl+Alt+M is already taken by another program, so the monitor shortcut is off.');
 
+    // Push-to-talk: she listens for one request without needing her name.
+    const okTalk = globalShortcut.register('CommandOrControl+Alt+V', () => {
+      if (!win || !settings.voiceInput || voiceParts().installer.status().state !== 'ready') return;
+      win.webContents.send('ui:pushToTalk');
+    });
+    if (!okTalk) console.warn('Ctrl+Alt+V is already taken by another program, so the push-to-talk shortcut is off.');
+
     // Monitors being plugged in, removed or rearranged: keep her on a screen.
     for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, settleWindow);
 
@@ -557,6 +575,7 @@ if (gotLock) {
 app.on('window-all-closed', () => app.quit());
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  if (voice) { voice.engine.stop(); voice.installer.cancel(); }
   if (cursorTimer) clearInterval(cursorTimer);
   if (updater) updater.stop();
 });
@@ -569,6 +588,7 @@ ipcMain.handle('settings:save', async (_e, patch) => {
   const { providerConfig } = patch || {};
   const avatarBefore = (currentAvatar() || {}).file;
   settings = { ...settings, ...sanitizeSettings(patch || {}) };
+  if (!settings.voiceInput && voice) voice.engine.stop();   // voice input off: free the speech engine at once
   if (patch && typeof patch.updateRepo === 'string') {
     const raw = patch.updateRepo.trim();
     const repo = raw ? parseRepo(raw) : null;
@@ -615,6 +635,142 @@ ipcMain.handle('settings:save', async (_e, patch) => {
   // navigation it did not start itself. The conversation lives here, so it is kept.
   if (win && !win.isDestroyed() && (currentAvatar() || {}).file !== avatarBefore) { modelHumanoid = null; win.webContents.reload(); }
   return publicSettings();
+});
+
+// ------------------------------------------------------------------ voice input
+// Speech-to-text runs on this PC: whisper-server (voice/engine.js) from files downloaded on request
+// (voice/installer.js) into a "Makise Voice" folder inside the folder the user picked. The page owns the
+// microphone and the wake-word listener; it sends finished recordings here to be turned into text.
+
+const VOICE_FOLDER = 'Makise Voice';
+let voice = null;   // { installer, engine }, made on first use
+
+const voiceBaseDir = () => settings.voiceDir || path.join(app.getPath('userData'), 'voice');
+function voiceDirPath() { return path.join(voiceBaseDir(), VOICE_FOLDER); }
+const voiceSizes = () => Object.fromEntries(Object.entries(voiceCatalog).map(([k, items]) => [k, items.reduce((n, i) => n + i.size, 0)]));
+let gpuCheck = null;
+const gpuAvailable = () => (gpuCheck = gpuCheck || hasNvidiaGpu());
+
+// After an install: can the engine really start, and on the GPU really use the graphics card?
+async function voiceSelfTest({ engine, serverExe, modelPath }) {
+  const test = createWhisperEngine({ getPaths: () => ({ serverExe, modelPath, engine }), startTimeoutMs: 120000 });
+  try {
+    await test.transcribe(silentWav(1000));
+    const log = test.log();
+    if (engine === 'gpu' && (!/CUDA0/.test(log) || /no kernel image|CUDA error/i.test(log))) {
+      throw new Error('Your graphics card could not run the speech engine.');
+    }
+  } catch (err) {
+    throw new Error(engine === 'gpu'
+      ? 'The NVIDIA speech engine did not work on this PC (' + err.message.replace(/\.$/, '') + '). Use the CPU version instead.'
+      : 'The speech engine did not work on this PC (' + err.message.replace(/\.$/, '') + ').');
+  } finally {
+    test.stop();
+  }
+}
+
+function voiceParts() {
+  if (!voice) {
+    const installer = createVoiceInstaller({ dir: voiceDirPath(), fetch: (url, opts) => net.fetch(url, opts), catalog: voiceCatalog, runSelfTest: voiceSelfTest });
+    const engine = createWhisperEngine({
+      getPaths: () => { const s = installer.status(); return s.state === 'ready' ? s : null; }
+    });
+    voice = { installer, engine };
+  }
+  return voice;
+}
+
+async function voiceStatus() {
+  return { ...voiceParts().installer.status(), gpuAvailable: await gpuAvailable(), sizes: voiceSizes() };
+}
+async function pushVoiceStatus() {
+  const s = await voiceStatus();
+  for (const w of [win, settingsWin]) if (w && !w.isDestroyed()) w.webContents.send('voice:status', s);
+}
+const sendVoiceProgress = (p) => { for (const w of [win, settingsWin]) if (w && !w.isDestroyed()) w.webContents.send('voice:progress', p); };
+
+ipcMain.handle('voice:status', () => voiceStatus());
+
+ipcMain.handle('voice:install', async (_e, engine) => {
+  if (engine !== 'gpu' && engine !== 'cpu') return { error: 'Unknown speech engine.' };
+  const { installer, engine: eng } = voiceParts();
+  eng.stop();
+  const run = installer.install(engine, sendVoiceProgress);
+  pushVoiceStatus();
+  try {
+    await run;
+    settings.voiceEngine = engine;
+    saveSettings();
+    pushSettings();
+    return { ok: true };
+  } catch (err) {
+    return { error: err.message };
+  } finally {
+    pushVoiceStatus();
+  }
+});
+
+ipcMain.on('voice:cancel', () => { if (voice) voice.installer.cancel(); });
+
+ipcMain.handle('voice:remove', async () => {
+  const { installer, engine } = voiceParts();
+  engine.stop();
+  settings.voiceInput = false;     // the page stops listening when it sees this
+  saveSettings();
+  pushSettings();
+  try {
+    await installer.remove();
+    return { ok: true };
+  } catch (err) {
+    return { error: 'Could not delete the voice files: ' + err.message };
+  } finally {
+    pushVoiceStatus();
+  }
+});
+
+// Pick the folder the voice files live in. If they are already there, they move with it.
+ipcMain.handle('voice:chooseDir', async () => {
+  const { installer, engine } = voiceParts();
+  const r = await dialog.showOpenDialog(settingsWin && !settingsWin.isDestroyed() ? settingsWin : win, {
+    title: 'Where should her voice files go?',
+    defaultPath: voiceBaseDir(),
+    properties: ['openDirectory', 'createDirectory']
+  });
+  if (r.canceled || !r.filePaths[0]) return {};
+  const base = r.filePaths[0];
+  // Picking the "Makise Voice" folder itself means its parent.
+  const chosen = path.basename(base) === VOICE_FOLDER ? path.dirname(base) : base;
+  engine.stop();
+  try {
+    await installer.move(path.join(chosen, VOICE_FOLDER), sendVoiceProgress);
+  } catch (err) {
+    pushVoiceStatus();
+    return { error: 'Could not move the voice files there: ' + err.message };
+  }
+  settings.voiceDir = chosen;
+  saveSettings();
+  pushSettings();
+  pushVoiceStatus();
+  return { dir: path.join(chosen, VOICE_FOLDER) };
+});
+
+// She heard her name (or the shortcut): start loading the engine while the request is still being said.
+ipcMain.on('voice:warm', () => {
+  if (!settings.voiceInput) return;
+  const { installer, engine } = voiceParts();
+  if (installer.status().state === 'ready') engine.warm().catch(() => {});
+});
+
+ipcMain.handle('voice:transcribe', async (_e, wav) => {
+  if (!settings.voiceInput) return { error: 'Voice input is off.' };
+  const { installer, engine } = voiceParts();
+  if (installer.status().state !== 'ready') return { error: 'Voice input is not installed. Install it in Settings > Voice.' };
+  if (!(wav instanceof ArrayBuffer) && !ArrayBuffer.isView(wav)) return { error: 'No recording.' };
+  try {
+    return { text: await engine.transcribe(Buffer.from(wav instanceof ArrayBuffer ? wav : wav.buffer)) };
+  } catch (err) {
+    return { error: err.message };
+  }
 });
 
 // A prop she can hold (the can she drinks from): the best .glb or .gltf, preferring a name like "can".
@@ -991,6 +1147,9 @@ ipcMain.on('menu:show', () => {
     { label: 'Settings...', click: () => openSettingsWindow() },
     { type: 'separator' },
     { label: 'Voice replies', type: 'checkbox', checked: !!settings.voiceEnabled, click: toggle('voiceEnabled') },
+    ...(settings.voiceInput && voiceParts().installer.status().state === 'ready' ? [
+      { label: 'Listen for her name', type: 'checkbox', checked: settings.wakeWords !== false, click: toggle('wakeWords') }
+    ] : []),
     { label: 'Always on top', type: 'checkbox', checked: !!settings.alwaysOnTop, click: toggle('alwaysOnTop', (v) => { for (const w of [win, settingsWin]) if (w && !w.isDestroyed()) w.setAlwaysOnTop(v); }) },
     {
       label: 'Size',
