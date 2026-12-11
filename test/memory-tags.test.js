@@ -1,0 +1,67 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { parseMemoryTags, createMemoryStripper, MEMORY_TAGS } = require('../memory/tags.js');
+
+test('add parsed, mood tags kept', () => {
+  const r = parseMemoryTags('[happy] Noted. [remember: Name is Sam]');
+  assert.equal(r.text, '[happy] Noted. ');
+  assert.deepEqual(r.ops, [{ type: 'add', text: 'Name is Sam' }]);
+  assert.equal(r.recall, null);
+});
+
+test('replace and forget parsed', () => {
+  assert.deepEqual(parseMemoryTags('Ok. [remember f3: Lives in Berlin]').ops, [{ type: 'replace', id: 'f3', text: 'Lives in Berlin' }]);
+  assert.deepEqual(parseMemoryTags('Done. [Forget f3]').ops, [{ type: 'forget', id: 'f3' }]);
+});
+
+test('recall with dates', () => {
+  const r = parseMemoryTags('[thinking] [recall: book | 2026-12-01..2026-12-08]');
+  assert.deepEqual(r.recall, { query: 'book', from: '2026-12-01', to: '2026-12-08' });
+});
+
+test('recall without dates', () => {
+  assert.deepEqual(parseMemoryTags('[recall: GPU fan]').recall, { query: 'GPU fan' });
+});
+
+test('late recall ignored but removed', () => {
+  const r = parseMemoryTags('Hmm. [recall: book]');
+  assert.equal(r.recall, null);
+  assert.equal(r.text, 'Hmm. ');
+});
+
+test('other brackets left alone', () => {
+  const s = 'arr[1] and [citation needed] and [remember this]';
+  const r = parseMemoryTags(s);
+  assert.equal(r.text, s);
+  assert.deepEqual(r.ops, []);
+});
+
+const run = (pieces) => {
+  const st = createMemoryStripper();
+  const outs = pieces.map((p) => st.push(p));
+  return { outs, end: st.end() };
+};
+
+test('stripper removes a tag split across pieces', () => {
+  const { outs, end } = run(['Noted. [remem', 'ber: x] Done']);
+  assert.equal(outs.join('') + end, 'Noted.  Done');
+  for (const o of outs) assert.ok(!o.includes('['), JSON.stringify(o));
+});
+
+test('stripper holds an opening recall', () => {
+  const { outs, end } = run(['[thinking] ', '[recall: bo', 'ok]']);
+  assert.deepEqual(outs, ['', '', '']);
+  assert.ok(!end.includes('recall'));
+});
+
+test('stripper passes mood tags', () => {
+  const { outs, end } = run(['[smug] Obviously.']);
+  assert.equal(outs.join('') + end, '[smug] Obviously.');
+});
+
+test('stripper releases an unclosed bracket at the end', () => {
+  const { outs, end } = run(['See [remember: this never closes']);
+  assert.equal(outs.join('') + end, 'See [remember: this never closes');
+});
+
+test('tag names', () => assert.deepEqual(MEMORY_TAGS, ['remember', 'forget', 'recall']));
