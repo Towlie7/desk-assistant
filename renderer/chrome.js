@@ -17,6 +17,15 @@ export function applyTheme(name) {
   if (theme !== 'labcoat') note.hidden = true;
 }
 
+// The microphone indicator next to Send: 'off' | 'idle' | 'recording' | 'transcribing'.
+const MIC_TITLES = { idle: 'Listening for her name', recording: 'Listening…', transcribing: 'Working out what you said…' };
+export function setMic(state) {
+  const el = $('mic');
+  el.hidden = state === 'off';
+  el.className = state;
+  el.title = MIC_TITLES[state] || '';
+}
+
 export function setChatOpen(open) {
   chatOpen = open;
   refreshMeter();

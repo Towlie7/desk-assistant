@@ -96,3 +96,13 @@ button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 [data-theme="labcoat"] #note[hidden] { display: none; }
 [data-theme="labcoat"] input[type=text] { border-width: 1.5px; }
 [data-theme="labcoat"] #inputRow button:not(.quiet) { font-weight: 700; }
+
+/* Microphone indicator: dim while she listens for her name, lit while recording, pulsing while she works it out. */
+#mic { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; flex: none;
+  color: var(--muted); opacity: .55; border-radius: 50%; transition: color .2s, opacity .2s, background .2s; }
+#mic[hidden] { display: none; }
+#mic svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+#mic.recording { color: var(--accent); opacity: 1; background: var(--accent-soft); animation: micPulse 1.2s ease-in-out infinite; }
+#mic.transcribing { color: var(--accent); opacity: .85; animation: micPulse .6s ease-in-out infinite; }
+@keyframes micPulse { 50% { box-shadow: 0 0 0 4px var(--accent-soft); } }
+.msg.user.waiting { opacity: .6; }

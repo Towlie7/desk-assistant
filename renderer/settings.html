@@ -85,7 +85,7 @@
         </section>
 
         <!-- Voice -->
-        <section class="page" data-page="voice" data-title="Voice" data-sub="Have her read her replies aloud.">
+        <section class="page" data-page="voice" data-title="Voice" data-sub="Talk to her, and have her talk back.">
           <div class="card">
             <label class="switchrow">
               <span><b>Speak replies aloud</b><small>She reads each answer as it arrives.</small></span>
@@ -108,6 +108,53 @@
               <button id="s-testvoice" class="ghost" type="button"><svg><use href="#i-play"/></svg>Test voice</button>
               <small>Plays with the settings above, without saving them.</small>
             </div>
+          </div>
+
+          <!-- Voice input: speech-to-text on this PC, installed on request -->
+          <div class="card status-card">
+            <div class="grow">
+              <b>Voice input</b>
+              <small id="vi-status"></small>
+              <div id="vi-progress" class="progress" hidden><i></i></div>
+            </div>
+            <div class="actions">
+              <button id="vi-install" class="primary" type="button">Download &amp; install</button>
+              <button id="vi-usecpu" class="primary" type="button" hidden>Use CPU instead</button>
+              <button id="vi-cancel" class="ghost" type="button" hidden>Cancel</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="field"><span class="label">Speech engine</span>
+              <div class="seg" role="radiogroup" aria-label="Speech engine">
+                <label><input type="radio" name="vi-engine" value="gpu"><span id="vi-gpulabel">NVIDIA GPU</span></label>
+                <label><input type="radio" name="vi-engine" value="cpu"><span id="vi-cpulabel">CPU</span></label>
+              </div>
+              <small id="vi-enginehint"></small>
+            </div>
+            <div class="field"><span class="label">Install location</span>
+              <div class="pathrow">
+                <input id="vi-dir" type="text" readonly tabindex="-1">
+                <button id="vi-choosedir" class="ghost" type="button">Change…</button>
+              </div>
+              <small>Her voice files go in a "Makise Voice" folder there. Changing it moves them.</small>
+            </div>
+          </div>
+          <div class="card list">
+            <label class="switchrow">
+              <span><b>Voice input on</b><small>Talk to her instead of typing. Push-to-talk: Ctrl+Alt+V.</small></span>
+              <input id="vi-on" type="checkbox" class="switch">
+            </label>
+            <label class="switchrow">
+              <span><b>Listen for her name</b><small>Say "Makise" or "Christina" (with or without "Hey"), then your request.</small></span>
+              <input id="vi-wake" type="checkbox" class="switch">
+            </label>
+            <label class="field"><span class="label">Microphone</span>
+              <select id="vi-mic"></select>
+            </label>
+          </div>
+          <div id="vi-removecard" class="card row-card">
+            <div><b>Remove voice files</b><small id="vi-removehint"></small></div>
+            <button id="vi-remove" class="ghost danger" type="button">Remove</button>
           </div>
         </section>
 

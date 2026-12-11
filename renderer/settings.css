@@ -262,3 +262,14 @@ button:disabled { opacity: 0.55; cursor: default; }
 [data-theme="labcoat"] .tile:has(input:checked), [data-theme="labcoat"] .theme-tile:has(input:checked) { border-color: var(--piping); box-shadow: 0 0 0 3px var(--focus-soft); }
 [data-theme="labcoat"] input[type=range]::-webkit-slider-thumb { box-shadow: 0 0 0 1.5px var(--line-2), 0 1px 3px rgba(0, 0, 0, 0.2); }
 [data-theme="labcoat"] button.primary { font-weight: 700; }
+
+/* Voice input card */
+.status-card .grow { flex: 1; min-width: 0; }
+.status-card .actions { flex: none; }
+.progress { height: 4px; margin-top: 10px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.progress i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s ease; }
+.pathrow { display: flex; gap: 8px; }
+.pathrow input { flex: 1; min-width: 0; color: var(--muted); text-overflow: ellipsis; }
+.pathrow button { flex: none; }
+.card.list .field { padding: 13px 0; border-top: 1px solid var(--line); }
+.seg input:disabled + span { opacity: .45; cursor: not-allowed; }
