@@ -1701,11 +1701,18 @@ $('s-testvoice').addEventListener('click', () => {
 });
 $('s-provider').addEventListener('change', (e) => showProvider(e.target.value));
 
-function openSettings() {
+// opts.focus 'token': straight to the update token box (her updater asks for a new token there).
+function openSettings(opts) {
   window.api.setExpanded(true);
   chat.hidden = false; chatOpen = true;
   fillSettings();
   panel.hidden = false;
+  if (opts && opts.focus === 'token') {
+    const box = $('s-token');
+    box.scrollIntoView({ block: 'center' });
+    box.focus();
+    $('s-tokenhint').textContent = 'Paste a new token here, then press Check for updates now.';
+  }
 }
 
 $('s-save').addEventListener('click', async () => {

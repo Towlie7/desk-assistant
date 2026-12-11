@@ -427,6 +427,11 @@ if (gotLock) {
       getAutoUpdater: () => require('electron-updater').autoUpdater,
       getSettings: () => settings,
       getToken: getUpdateToken,
+      openSettings: () => {
+        if (!win || win.isDestroyed()) return;
+        win.show(); win.focus();
+        win.webContents.send('ui:openSettings', { focus: 'token' });
+      },
       patchSettings: (patch) => { Object.assign(settings, patch); saveSettings(); },
       notify: (s) => { if (win && !win.isDestroyed()) win.webContents.send('update:status', s); },
       log: (...a) => console.log('[update]', ...a)

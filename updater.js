@@ -11,6 +11,16 @@ const REPO_RE = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})$/
 
 class UpdateError extends Error {}
 
+const TOKEN_REJECTED = 'GitHub did not accept your update token. It has probably expired: make a new one and paste it in Settings.';
+
+// GitHub turned the update token down (expired, revoked or mistyped): answers 401 "Bad credentials".
+function tokenRejected(err) {
+  if (!err) return false;
+  if (err.tokenRejected) return true;
+  if (err.statusCode === 401) return true;
+  return /\b401\b|bad credentials/i.test(String(err.message || err));
+}
+
 // "owner/name" or a github.com link. Strictly checked, because the result is put into web addresses.
 function parseRepo(input) {
   if (typeof input !== 'string') return null;
@@ -68,7 +78,7 @@ async function latestFromGithub(slug, fetchFn, userAgent, token) {
       ? `No published release found in ${slug}. Check the name, that your update token can read this repository, and that a release has been published (not left as a draft).`
       : `No published release found in ${slug}. Check the name, and that a release has been published (not left as a draft). A private repository also needs an update token in Settings.`);
   }
-  if (res.status === 401) throw new UpdateError('GitHub did not accept your update token. It may have expired: make a new one and paste it in Settings.');
+  if (res.status === 401) throw Object.assign(new UpdateError(TOKEN_REJECTED), { tokenRejected: true });
   if (res.status === 403 || res.status === 429) throw new UpdateError('GitHub is limiting requests right now. Try again in a little while.');
   if (!res.ok) throw new UpdateError(`GitHub answered with error ${res.status}.`);
   let j;
@@ -90,6 +100,8 @@ async function latestFromGithub(slug, fetchFn, userAgent, token) {
 function createUpdater(deps) {
   const { app, fetch: fetchFn, dialog, shell, getAutoUpdater, getSettings, patchSettings, notify, canSelfUpdate } = deps;
   const getToken = deps.getToken || (async () => '');
+  const openSettings = deps.openSettings || (() => {});
+  let tokenAsked = false;   // asked about a rejected token already in this session (background checks ask once)
   const log = deps.log || (() => {});
   const timers = deps.timers || { setTimeout, setInterval, clearTimeout, clearInterval };
   const USER_AGENT = 'DeskAssistant-Updater';
@@ -112,7 +124,24 @@ function createUpdater(deps) {
     const r = await dialog.showMessageBox({ type: 'info', title: TITLE, message, detail, buttons, defaultId: 0, cancelId: 1, noLink: true });
     return r.response;
   };
-  const friendly = (err) => (err instanceof UpdateError ? err.message : 'The update check failed: ' + String((err && err.message) || err).split('\n')[0].slice(0, 200));
+  const friendly = (err) => (tokenRejected(err) ? TOKEN_REJECTED
+    : err instanceof UpdateError ? err.message
+    : 'The update check failed: ' + String((err && err.message) || err).split('\n')[0].slice(0, 200));
+
+  // Something went wrong. If it was the token, offer to open Settings at the token box (once per session for
+  // background checks, every time for one she was asked to make).
+  async function failed(err) {
+    setStatus('error', friendly(err));
+    if (!tokenRejected(err)) return false;
+    if (tokenAsked && !current.manual) return true;
+    tokenAsked = true;
+    const choice = await ask('Your update token has stopped working',
+      'GitHub did not accept it, so she cannot check for or download updates. It has probably expired.\n\n' +
+      'Make a new fine-grained token on GitHub (only your private repository, Contents: Read-only) and paste it in Settings > Update token.',
+      ['Open Settings', 'Later']);
+    if (choice === 0) openSettings();
+    return true;
+  }
   const skipped = (version) => !current.manual && getSettings().skippedVersion === version;
 
   function installable() {
@@ -130,7 +159,7 @@ function createUpdater(deps) {
         `You have ${app.getVersion()}. It downloads in the background and installs when you restart.`, ['Download', 'Later', 'Skip this version']);
       if (choice === 0) {
         setStatus('downloading', 'Downloading the update...', { version: info.version, percent: 0 });
-        try { await au.downloadUpdate(); } catch (err) { setStatus('error', friendly(err)); }
+        try { await au.downloadUpdate(); } catch (err) { await failed(err); }
       } else if (choice === 2) {
         patchSettings({ skippedVersion: info.version });
       }
@@ -148,6 +177,8 @@ function createUpdater(deps) {
       const choice = await ask('The update is ready', `Version ${info.version} has been downloaded. Restart now to install it?`, ['Restart now', 'Later']);
       if (choice === 0) au.quitAndInstall(false, true);
     });
+    // Errors also reject the check or download that hit them, which reports them; this one only keeps the status
+    // right for errors that arrive outside those (failed() asks about a token at most once per check anyway).
     au.on('error', (err) => setStatus('error', friendly(err)));
   }
 
@@ -201,8 +232,8 @@ function createUpdater(deps) {
       if (au) await checkWithInstaller(au, repo, token);
       else await checkAndNotify(repo, token);
     } catch (err) {
-      setStatus('error', friendly(err));
-      if (opts.dialogs) await say('Could not check for updates', friendly(err), 'warning');
+      const asked = await failed(err);
+      if (opts.dialogs && !asked) await say('Could not check for updates', friendly(err), 'warning');
     } finally {
       busy = false;
     }
@@ -236,4 +267,4 @@ function createUpdater(deps) {
   return { check, install, start, stop, status: () => status, mode: () => (canSelfUpdate() && installable() ? 'auto' : 'notify') };
 }
 
-module.exports = { UpdateError, parseRepo, compareVersions, latestFromGithub, createUpdater };
+module.exports = { UpdateError, tokenRejected, parseRepo, compareVersions, latestFromGithub, createUpdater };
