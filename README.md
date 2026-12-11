@@ -123,6 +123,26 @@ hand that brushes her hair. Her relaxed standing pose is worked out from her own
 hang close to her sides whatever model you use. Use right-click > **Play gesture** to
 preview any of them, or switch them off with **Idle animations**.
 
+### Moods
+
+Her face and body follow the mood of what she says: happy, smug, annoyed, flustered (with a blush),
+surprised, thinking (hand to chin), sad and curious. The mood can change partway through a reply
+("Wait, really? ...Well, obviously I knew that." goes from surprised to smug), timed to her voice: each
+mood's part of the reply is spoken on its own, so the change lands on the right words. With voice replies
+off, it changes as the words appear.
+
+It works with every AI service. The app asks the AI to start each reply with a hidden tag such as `[smug]`,
+and to put another one in front of a sentence where the mood changes. The tags are added after your own
+personality text in Settings, never shown or spoken, and only these names count: `[neutral]` `[happy]`
+`[smug]` `[annoyed]` `[flustered]` `[surprised]` `[thinking]` `[sad]` `[curious]`. If a model leaves the
+tags out, the app guesses the mood from the words, and stays neutral when it is not sure.
+
+When her mood changes she strikes a matching gesture (hands on hips and a head shake when annoyed, hands
+behind her back and chin up when smug, brushing her hair when flustered...), then relaxes her arms while
+her face and posture keep the mood. With **Idle animations** off, only her face, head and posture change.
+Switch the whole thing off with **Moods** (right-click menu or Settings > Behaviour); preview each one with
+right-click > **Play mood**.
+
 ## Animation clips
 
 Besides her built-in gestures she can play animation clips: `.vrma` files (VRM Animation), the format VRoid
@@ -203,6 +223,9 @@ Other settings (personality prompt, framing, turning the model around) are in th
       renderer.js      3D avatar, animation, gestures, chat UI
       clips.js         Plays .vrma and Mixamo .fbx animation clips, blended with her own animation
       tuning.js        Numbers you are likely to tweak
+      mood/            Moods: reading the mood tags, guessing a mood, speaking a reply mood by mood,
+                       blending moods, her mood faces, the blush and the mood gestures
+    mood/prompt.js     The mood-tag instruction added to the system prompt
     updater.js         Checks GitHub for new versions and installs them
     scripts/release.js Builds the installer and uploads it to a draft GitHub release (npm run release,
                        or npm run release:private for the build with your models, to the private repository)
