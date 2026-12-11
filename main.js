@@ -47,6 +47,7 @@ protocol.registerSchemesAsPrivileged([
 const BASE = { stageW: 320, stageH: 420, chatH: 280, minChatH: 200, expandedMinW: 380 };
 const SERVED_DIRS = ['renderer', 'models', 'node_modules']; // the only folders app:// may read from
 const MAX_HISTORY = 40;
+const THEMES = ['amadeus', 'divergence', 'labcoat'];
 
 const PROVIDER_DEFAULTS = {
   claude: { label: 'Claude (Anthropic)', model: 'claude-sonnet-5-5', baseUrl: '', keyEnc: '' },
@@ -77,7 +78,8 @@ const DEFAULTS = {
   updateTokenEnc: '',   // a read-only GitHub token for a private update repository, encrypted like the API keys
   skippedVersion: '',   // a version she was told to stop mentioning
   framing: 'full',      // 'full' or 'upper'
-  modelRotation: 0      // degrees, fixes a model that faces the wrong way
+  modelRotation: 0,     // degrees, fixes a model that faces the wrong way
+  theme: 'amadeus'      // the look of her chat and settings: 'amadeus', 'divergence' or 'labcoat'
 };
 
 // ------------------------------------------------------------------ state
@@ -111,6 +113,7 @@ function loadSettings() {
   delete settings.apiKeyEnc;
   delete settings.model;
   if (!settings.providers[settings.provider]) settings.provider = 'claude';
+  if (!THEMES.includes(settings.theme)) settings.theme = DEFAULTS.theme;
   // Older copies saved an empty repository; a blank one means "use the default".
   if (!settings.updateRepo) settings.updateRepo = DEFAULT_UPDATE_REPO;
   // Moving from the public build to the private one: follow the private repository from now on.
@@ -194,6 +197,7 @@ function sanitizeSettings(p) {
     if (typeof p[k] === 'boolean') out[k] = p[k];
   }
   if (typeof p.voiceName === 'string') out.voiceName = p.voiceName;
+  if (THEMES.includes(p.theme)) out.theme = p.theme;
   for (const [k, lo, hi] of [['voicePitch', 0.5, 2], ['voiceRate', 0.5, 2], ['modelRotation', -360, 360], ['modelScale', 0.5, 2]]) {
     const n = Number(p[k]);
     if (p[k] !== undefined && Number.isFinite(n)) out[k] = Math.min(hi, Math.max(lo, n));
@@ -924,6 +928,15 @@ ipcMain.on('menu:show', () => {
         type: 'radio',
         checked: Math.abs((Number(settings.modelScale) || 1) - k) < 0.025,
         click: () => { settings.modelScale = k; saveSettings(); applyWindowSize(); pushSettings(); }
+      }))
+    },
+    {
+      label: 'Theme',
+      submenu: [['Amadeus', 'amadeus'], ['Divergence', 'divergence'], ['Lab coat', 'labcoat']].map(([label, id]) => ({
+        label,
+        type: 'radio',
+        checked: settings.theme === id,
+        click: () => { settings.theme = id; saveSettings(); pushSettings(); }
       }))
     },
     ...(sortedDisplays().length > 1 ? [{

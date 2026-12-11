@@ -1,0 +1,157 @@
+/* The three looks, shared by her window (style.css) and the settings window (settings.css).
+   <html data-theme="amadeus|divergence|labcoat"> picks one. Fonts are bundled (see fonts/OFL.txt). */
+
+@font-face { font-family: "Albert Sans"; src: url("fonts/albert-sans-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: "Cormorant Garamond"; font-style: italic; src: url("fonts/cormorant-garamond-latin-wght-italic.woff2") format("woff2"); font-weight: 300 700; font-display: block; }
+@font-face { font-family: "Antonio"; src: url("fonts/antonio-latin-wght-normal.woff2") format("woff2"); font-weight: 100 700; font-display: block; }
+@font-face { font-family: "Barlow"; src: url("fonts/barlow-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: block; }
+@font-face { font-family: "Barlow"; src: url("fonts/barlow-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-display: block; }
+@font-face { font-family: "Barlow"; src: url("fonts/barlow-latin-600-normal.woff2") format("woff2"); font-weight: 600 700; font-display: block; }
+@font-face { font-family: "Manrope"; src: url("fonts/manrope-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; font-display: block; }
+@font-face { font-family: "Caveat"; src: url("fonts/caveat-latin-wght-normal.woff2") format("woff2"); font-weight: 400 700; font-display: block; }
+
+/* Amadeus: the Steins;Gate 0 lab system. Cool paper and navy ink, her hair's copper for what you press,
+   her eyes' violet for focus. The default. */
+:root, :root[data-theme="amadeus"] {
+  --font: "Albert Sans", "Segoe UI", sans-serif;
+  --font-display: "Albert Sans", "Segoe UI", sans-serif;
+  --font-name: italic 600 18px/1.1 "Cormorant Garamond", Georgia, serif;
+  --size: 13.5px;
+
+  --bg: #F2F4F8;
+  --panel: rgba(242, 244, 248, 0.95);
+  --side: #FFFFFF;
+  --side-text: #1C2436;
+  --side-muted: #5D6680;
+  --tab-on: #E6EAF1;
+  --card: #FFFFFF;
+  --card-2: #E6EAF1;
+  --field: #FFFFFF;
+  --line: #D9DEE7;
+  --line-2: #C7CEDB;
+  --text: #1C2436;
+  --muted: #5D6680;
+  --faint: #8A92A8;
+
+  --accent: #C4582B;            /* copper: toggles, selection, sliders */
+  --accent-soft: rgba(196, 88, 43, 0.14);
+  --primary: #1C2436;           /* the main button */
+  --primary-hover: #2B3550;
+  --on-primary: #FFFFFF;
+  --focus: #8A83C8;             /* violet: the field you are in */
+  --focus-soft: rgba(138, 131, 200, 0.24);
+  --ok: #2E8A5E;
+  --warn: #C98A1E;
+  --danger: #B83A3A;
+
+  --user-bg: #E3E7EF;
+  --user-text: #1C2436;
+  --bot-bg: transparent;
+  --bot-text: #1C2436;
+  --name: #C4582B;
+
+  --r-panel: 6px 20px 6px 20px;
+  --r-card: 12px;
+  --r-ctl: 9px;
+  --r-btn: 999px;
+  --shadow: 0 18px 44px rgba(10, 16, 30, 0.35);
+  color-scheme: light;
+}
+
+/* Divergence: the world-line meter. Smoked glass, brass edges, one nixie glow. */
+:root[data-theme="divergence"] {
+  --font: "Barlow", "Segoe UI", sans-serif;
+  --font-display: "Antonio", "Barlow", sans-serif;
+  --font-name: 400 12px/1 "Antonio", sans-serif;
+  --size: 14px;
+
+  --bg: #1B1411;
+  --panel: rgba(31, 23, 19, 0.96);
+  --side: #150F0D;
+  --side-text: #EEDFCB;
+  --side-muted: #A08B76;
+  --tab-on: #2C211B;
+  --card: #221915;
+  --card-2: #2C211B;
+  --field: #120D0B;
+  --line: #3A2C22;
+  --line-2: #5E4A33;
+  --text: #EEDFCB;
+  --muted: #A08B76;
+  --faint: #75624F;
+
+  --accent: #FF8F3A;
+  --accent-soft: rgba(255, 143, 58, 0.14);
+  --primary: linear-gradient(180deg, #C09460, #8D6A3C);
+  --primary-hover: linear-gradient(180deg, #CFA46F, #9C7746);
+  --on-primary: #1B1411;
+  --focus: #A6814E;
+  --focus-soft: rgba(166, 129, 78, 0.25);
+  --ok: #9FCB86;
+  --warn: #F0B357;
+  --danger: #FF8A7A;
+  --glow: 0 0 4px #FF6A00, 0 0 12px rgba(255, 106, 0, 0.8), 0 0 22px rgba(255, 106, 0, 0.45);
+
+  --user-bg: #2C211B;
+  --user-text: #EEDFCB;
+  --bot-bg: transparent;
+  --bot-text: #EEDFCB;
+  --name: #FF8F3A;
+
+  --r-panel: 10px;
+  --r-card: 8px;
+  --r-ctl: 6px;
+  --r-btn: 6px;
+  --shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 18px 44px rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
+}
+
+/* Lab coat: her outfit. Shirt white with blue cuff piping, necktie red for actions,
+   khaki jacket for her replies, black for structure. */
+:root[data-theme="labcoat"] {
+  --font: "Manrope", "Segoe UI", sans-serif;
+  --font-display: "Manrope", "Segoe UI", sans-serif;
+  --font-name: 500 19px/1.1 "Caveat", cursive;
+  --size: 13.5px;
+
+  --bg: #FAFAFB;
+  --panel: #FAFAFB;
+  --side: #221E25;
+  --side-text: #FFFFFF;
+  --side-muted: #B9B4BF;
+  --tab-on: rgba(255, 255, 255, 0.09);
+  --card: #FFFFFF;
+  --card-2: #F2F0F3;
+  --field: #FFFFFF;
+  --line: #E6E3E8;
+  --line-2: #D5D1D9;
+  --text: #221E25;
+  --muted: #6B6670;
+  --faint: #9A95A0;
+
+  --accent: #B3232F;
+  --accent-soft: rgba(179, 35, 47, 0.12);
+  --primary: #B3232F;
+  --primary-hover: #C42F3B;
+  --on-primary: #FFFFFF;
+  --focus: #3E5E93;
+  --focus-soft: rgba(62, 94, 147, 0.2);
+  --ok: #2E8A5E;
+  --warn: #B87A12;
+  --danger: #B3232F;
+  --piping: #3E5E93;
+  --khaki: #B49A6B;
+
+  --user-bg: #221E25;
+  --user-text: #FFFFFF;
+  --bot-bg: #E9E0CD;
+  --bot-text: #221E25;
+  --name: #B3232F;
+
+  --r-panel: 14px;
+  --r-card: 12px;
+  --r-ctl: 10px;
+  --r-btn: 10px;
+  --shadow: 0 18px 44px rgba(8, 8, 18, 0.4);
+  color-scheme: light;
+}

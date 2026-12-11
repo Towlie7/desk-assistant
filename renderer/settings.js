@@ -2,6 +2,8 @@
 (async () => {
   const $ = (id) => document.getElementById(id);
   let settings = await window.api.getSettings();
+  const applyTheme = (t) => { document.documentElement.dataset.theme = t || 'amadeus'; };
+  applyTheme(settings.theme);
 
   // ---------------------------------------------------------------- sections
   const tabs = [...document.querySelectorAll('.tab')];
@@ -142,6 +144,9 @@
   $('s-scale').addEventListener('input', updateScaleHint);
   $('s-openmodels').addEventListener('click', () => window.api.openModelsFolder());
   const framing = () => (document.querySelector('input[name=framing]:checked') || {}).value || 'full';
+  // Picking a theme shows it here at once; Save applies it to her too.
+  const chosenTheme = () => (document.querySelector('input[name=theme]:checked') || {}).value || settings.theme;
+  for (const r of document.querySelectorAll('input[name=theme]')) r.addEventListener('change', () => applyTheme(r.value));
 
   // ---------------------------------------------------------------- updates
   function showUpdateStatus(s) {
@@ -197,6 +202,8 @@
     $('s-through').checked = settings.clickThrough !== false;
     $('s-scale').value = settings.modelScale || 1;
     for (const r of document.querySelectorAll('input[name=framing]')) r.checked = r.value === settings.framing;
+    for (const r of document.querySelectorAll('input[name=theme]')) r.checked = r.value === settings.theme;
+    applyTheme(settings.theme);
     $('s-rot').value = settings.modelRotation;
     $('s-autoupdate').checked = settings.autoUpdate !== false;
     $('s-repo').value = settings.updateRepo || '';
@@ -255,6 +262,7 @@
         updateToken: $('s-token').value,
         modelScale: Number($('s-scale').value) || 1,
         framing: framing(),
+        theme: chosenTheme(),
         modelRotation: Number($('s-rot').value) || 0
       });
       if (res.error) { setStatus(res.error, 'err'); return false; }

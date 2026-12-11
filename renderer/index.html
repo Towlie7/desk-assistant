@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <title>Project Makise</title>
+  <link rel="stylesheet" href="themes.css">
   <link rel="stylesheet" href="style.css">
   <script type="importmap">
   {
@@ -19,7 +20,10 @@
 <body>
   <div id="app">
     <section id="chat" hidden>
+      <div id="meter" aria-hidden="true"></div>
       <div id="log"></div>
+      <canvas id="voice" aria-hidden="true"></canvas>
+      <div id="note" hidden></div>
       <div id="inputRow">
         <input id="input" type="text" placeholder="Say something..." autocomplete="off">
         <button id="sendBtn">Send</button>

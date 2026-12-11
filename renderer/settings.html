@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <title>Project Makise Settings</title>
+  <link rel="stylesheet" href="themes.css">
   <link rel="stylesheet" href="settings.css">
 </head>
 <body>
@@ -23,19 +24,19 @@
   <div id="panel">
     <nav id="side">
       <div class="brand">
-        <div class="mark">M</div>
+        <div class="mark" aria-hidden="true"><span>M</span></div>
         <div>
           <div class="brand-name">Project Makise</div>
           <div class="brand-sub">Settings</div>
         </div>
       </div>
       <div class="nav" role="tablist" aria-orientation="vertical">
-        <button class="tab" role="tab" data-page="ai"><svg><use href="#i-ai"/></svg>AI service</button>
-        <button class="tab" role="tab" data-page="persona"><svg><use href="#i-persona"/></svg>Personality</button>
-        <button class="tab" role="tab" data-page="voice"><svg><use href="#i-voice"/></svg>Voice</button>
-        <button class="tab" role="tab" data-page="look"><svg><use href="#i-look"/></svg>Appearance</button>
-        <button class="tab" role="tab" data-page="window"><svg><use href="#i-window"/></svg>Behaviour</button>
-        <button class="tab" role="tab" data-page="updates"><svg><use href="#i-update"/></svg>Updates<span id="updDot" class="dot" hidden></span></button>
+        <button class="tab" role="tab" data-page="ai"><svg><use href="#i-ai"/></svg><span class="no" aria-hidden="true">No.1</span>AI service</button>
+        <button class="tab" role="tab" data-page="persona"><svg><use href="#i-persona"/></svg><span class="no" aria-hidden="true">No.2</span>Personality</button>
+        <button class="tab" role="tab" data-page="voice"><svg><use href="#i-voice"/></svg><span class="no" aria-hidden="true">No.3</span>Voice</button>
+        <button class="tab" role="tab" data-page="look"><svg><use href="#i-look"/></svg><span class="no" aria-hidden="true">No.4</span>Appearance</button>
+        <button class="tab" role="tab" data-page="window"><svg><use href="#i-window"/></svg><span class="no" aria-hidden="true">No.5</span>Behaviour</button>
+        <button class="tab" role="tab" data-page="updates"><svg><use href="#i-update"/></svg><span class="no" aria-hidden="true">No.6</span>Updates<span id="updDot" class="dot" hidden></span></button>
       </div>
       <div class="side-foot" id="s-versionshort"></div>
     </nav>
@@ -111,7 +112,21 @@
         </section>
 
         <!-- Appearance -->
-        <section class="page" data-page="look" data-title="Appearance" data-sub="Her size, framing and model.">
+        <section class="page" data-page="look" data-title="Appearance" data-sub="Her look, size, framing and model.">
+          <div class="field">
+            <div class="label">Theme</div>
+            <div id="themes" class="themes" role="radiogroup" aria-label="Theme">
+              <label class="theme-tile" data-t="amadeus"><input type="radio" name="theme" value="amadeus">
+                <span class="preview"><i style="background:#F2F4F8"></i><i style="background:#1C2436"></i><i style="background:#C4582B"></i><i style="background:#8A83C8"></i></span>
+                <b>Amadeus</b><small>The lab system she runs on</small></label>
+              <label class="theme-tile" data-t="divergence"><input type="radio" name="theme" value="divergence">
+                <span class="preview"><i style="background:#1B1411"></i><i style="background:#2C211B"></i><i style="background:#A6814E"></i><i style="background:#FF8F3A"></i></span>
+                <b>Divergence</b><small>Nixie tubes and brass</small></label>
+              <label class="theme-tile" data-t="labcoat"><input type="radio" name="theme" value="labcoat">
+                <span class="preview"><i style="background:#FAFAFB"></i><i style="background:#3E5E93"></i><i style="background:#B3232F"></i><i style="background:#B49A6B"></i></span>
+                <b>Lab coat</b><small>Colours from her outfit</small></label>
+            </div>
+          </div>
           <div class="card">
             <label class="field"><span class="label">Size <output id="o-scale"></output></span>
               <input id="s-scale" type="range" min="0.6" max="1.8" step="0.05">

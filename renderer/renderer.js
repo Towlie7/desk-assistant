@@ -5,12 +5,14 @@ import * as VRMNS from '@pixiv/three-vrm';
 import { HAIR_TUNE, COAT_PAD, HIPS_HAND_PAD, SWING_BEAT, HAIR_PUSH, HAIR_PUSH_RANGE, HAND_PHYSICS,
   PACE_RANGE, PACE_HIP_SWING, PACE_STEP_RATE, LIVELINESS, DRINK_EVERY, DRINK_TUNE, CAN_LOOK, GRIP_CURL, MAX_FPS } from './tuning.js';
 import { ClipPlayer, clipName } from './clips.js';
+import * as chrome from './chrome.js';
 const { VRMLoaderPlugin, VRMUtils } = VRMNS;
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
 
 let settings = await window.api.getSettings();
+chrome.applyTheme(settings.theme);
 let state = 'idle'; // 'idle' | 'thinking' | 'talking'
 let look = { x: 0, y: 0 };            // where she is looking now (smoothed every frame)
 const lookTarget = { x: 0, y: 0 };   // where the cursor says to look
@@ -1442,6 +1444,7 @@ function frame(now = 0) {
 
   renderer.render(scene, camera);
   updateHover();
+  chrome.drawVoice(vrm ? mouthAmp * (0.45 + 0.55 * Math.abs(Math.sin(t * 8.7 + 1.5 * wobble(t * 2, 31)))) : 0, t);
 }
 
 applyFraming();
@@ -1484,6 +1487,7 @@ function toggleChat(force) {
   chatOpen = typeof force === 'boolean' ? force : !chatOpen;
   chat.hidden = !chatOpen;
   window.api.setExpanded(chatOpen);
+  chrome.setChatOpen(chatOpen);
   if (chatOpen) { setTimeout(() => input.focus(), 50); }
 }
 
@@ -1548,6 +1552,7 @@ async function sendMessage() {
   addMsg('user', text);
   streamEl = addMsg('bot', '...');
   state = 'thinking';
+  chrome.thinking(true);
 
   let res;
   try {
@@ -1556,6 +1561,7 @@ async function sendMessage() {
     res = { error: 'Something went wrong: ' + (err && err.message ? err.message : err) };
   }
   busy = false;
+  chrome.thinking(false);
 
   if (res.error) {
     streamEl.remove();
@@ -1589,6 +1595,7 @@ window.api.on('ui:testVoice', (v) => {
 
 window.api.on('settings:changed', (s) => {
   settings = s;
+  chrome.applyTheme(s.theme);
   applyFraming();
   applyScale(s.effectiveScale || 1);
   if (!s.voiceEnabled) speechSynthesis.cancel();
