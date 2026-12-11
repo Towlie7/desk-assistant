@@ -3,6 +3,20 @@
 
 const MOOD_NAMES = ['neutral', 'happy', 'smug', 'annoyed', 'flustered', 'surprised', 'thinking', 'sad', 'curious'];
 
+// Mood words models reach for instead of the list. Keep equal to MOOD_ALIASES in renderer/mood/tags.js.
+const MOOD_ALIASES = {
+  angry: 'annoyed', irritated: 'annoyed', frustrated: 'annoyed', excited: 'happy', joyful: 'happy', cheerful: 'happy',
+  amused: 'happy', playful: 'smug', teasing: 'smug', confident: 'smug', embarrassed: 'flustered', shy: 'flustered',
+  nervous: 'flustered', shocked: 'surprised', confused: 'thinking', pensive: 'thinking', thoughtful: 'thinking',
+  worried: 'sad', apologetic: 'sad', interested: 'curious', calm: 'neutral'
+};
+const MOOD_TAG = new RegExp(`[*_]*\\[\\s*(${[...MOOD_NAMES, ...Object.keys(MOOD_ALIASES)].join('|')})\\s*\\][*_]*:?[ \\t]?`, 'gi');
+
+// The reply as the user saw it (for the saved conversation): mood tags removed, like the renderer does.
+function stripMoodTags(text) {
+  return String(text).replace(MOOD_TAG, '').trim();
+}
+
 function moodInstruction() {
   return 'Your face and body are animated from mood tags. Begin every reply with exactly one of these tags: ' +
     MOOD_NAMES.map((n) => '[' + n + ']').join(' ') + '. ' +
@@ -19,4 +33,4 @@ function buildSystemText(base, cfg, moodsOn, memoryText = '') {
   return memoryText ? text + '\n\n' + memoryText : text;
 }
 
-module.exports = { MOOD_NAMES, moodInstruction, buildSystemText };
+module.exports = { MOOD_NAMES, MOOD_ALIASES, stripMoodTags, moodInstruction, buildSystemText };

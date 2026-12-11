@@ -7,7 +7,11 @@ const sdk = require('@anthropic-ai/sdk');
 const Anthropic = sdk.default || sdk.Anthropic || sdk;
 const { createUpdater, parseRepo } = require('./updater');
 const { VOICE_DEFAULTS, sanitizeVoiceSettings } = require('./voice/settings');
-const { MOOD_NAMES, buildSystemText } = require('./mood/prompt');
+const { MOOD_NAMES, buildSystemText, stripMoodTags } = require('./mood/prompt');
+const { createMemoryStore } = require('./memory/store');
+const { parseMemoryTags, createMemoryStripper } = require('./memory/tags');
+const { searchSessions } = require('./memory/search');
+const { memorySection, recallSection } = require('./memory/prompt');
 const { createVoiceInstaller, silentWav, hasNvidiaGpu } = require('./voice/installer');
 const { createWhisperEngine } = require('./voice/engine');
 const voiceCatalog = require('./voice/catalog');
@@ -79,6 +83,8 @@ const DEFAULTS = {
   alwaysOnTop: true,
   idleGestures: true,
   moods: true,          // her face and body follow the mood of what she says (mood tags, see mood/prompt.js)
+  memoryAuto: true,     // she saves facts about the user on her own (memory/prompt.js)
+  memoryKeepSessions: true, // past conversations are kept on disk, for [recall: ...]
   autoUpdate: true,     // check GitHub for new versions in the background
   updateRepo: DEFAULT_UPDATE_REPO,   // where new versions are published, as owner/name
   updateTokenEnc: '',   // a read-only GitHub token for a private update repository, encrypted like the API keys
@@ -202,7 +208,7 @@ function sanitizeSettings(p) {
   const out = {};
   if (typeof p.provider === 'string' && settings.providers[p.provider]) out.provider = p.provider;
   if (typeof p.systemPrompt === 'string') out.systemPrompt = p.systemPrompt.slice(0, 4000);
-  for (const k of ['voiceEnabled', 'alwaysOnTop', 'idleGestures', 'moods', 'clickThrough', 'autoUpdate']) {
+  for (const k of ['voiceEnabled', 'alwaysOnTop', 'idleGestures', 'moods', 'clickThrough', 'autoUpdate', 'memoryAuto', 'memoryKeepSessions']) {
     if (typeof p[k] === 'boolean') out[k] = p[k];
   }
   if (typeof p.voiceName === 'string') out.voiceName = p.voiceName;
@@ -590,6 +596,7 @@ app.on('will-quit', () => {
   if (voice) { voice.engine.stop(); voice.installer.cancel(); }
   if (cursorTimer) clearInterval(cursorTimer);
   if (updater) updater.stop();
+  if (memoryStore) memoryStore.endSession();
 });
 
 // ------------------------------------------------------------------ settings and model IPC
@@ -961,6 +968,20 @@ ipcMain.on('update:install', () => { if (updater) updater.install(); });
 function clearHistory() {
   history = [];
   chatEpoch++;
+  memory().endSession();
+}
+
+// Her memory (facts and past conversations), in the settings folder. Created on first use, after
+// the settings folder has been set.
+let memoryStore = null;
+function memory() {
+  if (!memoryStore) memoryStore = createMemoryStore(path.join(app.getPath('userData'), 'memory'));
+  return memoryStore;
+}
+
+function todayLocal() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 function trimHistory() {
@@ -968,17 +989,30 @@ function trimHistory() {
   while (history.length && history[0].role !== 'user') history.shift(); // APIs want the first message from the user
 }
 
-function systemText(cfg) {
-  return buildSystemText(settings.systemPrompt, cfg, settings.moods !== false);
+// recallText: what a [recall: ...] found, for the second request of a recall only.
+function systemText(cfg, recallText = '') {
+  let mem = '';
+  try {
+    mem = memorySection({ facts: memory().facts(), today: todayLocal(), auto: settings.memoryAuto !== false });
+  } catch (err) {
+    console.warn('[memory] left out of this message:', err.message);
+  }
+  if (recallText) mem += '\n\n' + recallText;
+  return buildSystemText(settings.systemPrompt, cfg, settings.moods !== false, mem);
 }
 
-async function chatClaude(key, cfg, onDelta) {
+// Prompt caching: the system text and the conversation so far are marked for caching, so later
+// messages in the same chat pay much less for them. Below the model's minimum size it does nothing.
+async function chatClaude(key, cfg, onDelta, system) {
   const client = new Anthropic({ apiKey: key });
+  const messages = history.map((m, i) => i === history.length - 1
+    ? { role: m.role, content: [{ type: 'text', text: m.content, cache_control: { type: 'ephemeral' } }] }
+    : m);
   const stream = client.messages.stream({
     model: cfg.model,
     max_tokens: 1024,
-    system: systemText(cfg),
-    messages: history
+    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+    messages
   });
   stream.on('text', onDelta);
   const final = await stream.finalMessage();
@@ -1030,12 +1064,12 @@ async function postChat(url, key, body, model) {
 }
 
 // Gemini, Groq, Ollama, Amazon Bedrock and most other services speak the same "OpenAI-style" API.
-async function chatOpenAIStyle(id, key, cfg, onDelta) {
+async function chatOpenAIStyle(id, key, cfg, onDelta, system) {
   const bases = endpointsFor(id, cfg);
   const body = {
     model: cfg.model,
     stream: true,
-    messages: [{ role: 'system', content: systemText(cfg) }, ...history]
+    messages: [{ role: 'system', content: system }, ...history]
   };
   if (id === 'gemini') body.reasoning_effort = 'low'; // keep replies quick
 
@@ -1091,17 +1125,42 @@ ipcMain.handle('chat:send', async (e, text) => {
     const key = await getApiKey(id);
     if (id !== 'ollama' && !key) return { error: `No API key for ${cfg.label} yet. Right-click me, open Settings and paste one.` };
     if (!cfg.model) return { error: `Enter a model name for ${cfg.label} in Settings.` };
-    history.push({ role: 'user', content: String(text) });
+    const text0 = String(text);
+    history.push({ role: 'user', content: text0 });
     pushed = true;
-    const onDelta = (t) => e.sender.send('chat:delta', t);
-    const reply = id === 'claude'
-      ? await chatClaude(key, cfg, onDelta)
-      : await chatOpenAIStyle(id, key, cfg, onDelta);
-    if (epoch === chatEpoch) {           // skip if the conversation was cleared while we waited
-      history.push({ role: 'assistant', content: reply });
-      trimHistory();
+    // One request; memory tags never reach the page.
+    const ask = async (system) => {
+      const strip = createMemoryStripper();
+      const send = (t) => { if (t && epoch === chatEpoch) e.sender.send('chat:delta', t); };
+      const onDelta = (t) => send(strip.push(t));
+      const raw = id === 'claude'
+        ? await chatClaude(key, cfg, onDelta, system)
+        : await chatOpenAIStyle(id, key, cfg, onDelta, system);
+      const parsed = parseMemoryTags(raw);
+      if (!parsed.recall) send(strip.end());
+      return parsed;
+    };
+    let reply = await ask(systemText(cfg));
+    const ops = reply.ops.slice();
+    if (reply.recall) {                  // she asked to look in past conversations: search, then ask again
+      const hits = searchSessions(memory().allSessions(), reply.recall);
+      console.log('[memory] recall', JSON.stringify(reply.recall), '->', hits.length, 'hits');
+      reply = await ask(systemText(cfg, recallSection(hits)));
+      ops.push(...reply.ops);
     }
-    return { text: reply };
+    const answer = reply.text;
+    let noted = [];
+    if (epoch === chatEpoch) {           // skip if the conversation was cleared while we waited
+      history.push({ role: 'assistant', content: answer });
+      trimHistory();
+      try {
+        noted = memory().applyOps(ops);
+        if (settings.memoryKeepSessions !== false) memory().appendExchange(text0, stripMoodTags(answer));
+      } catch (err) {
+        console.warn('[memory] could not save:', err.message);
+      }
+    }
+    return { text: answer, noted };
   } catch (err) {
     console.error('[chat error]', err);
     if (pushed && epoch === chatEpoch) history.pop();
