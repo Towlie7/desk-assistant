@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as VRMNS from '@pixiv/three-vrm';
 import { HAIR_TUNE, COAT_PAD, HIPS_HAND_PAD, SWING_BEAT, HAIR_PUSH, HAIR_PUSH_RANGE, HAND_PHYSICS,
   PACE_RANGE, PACE_HIP_SWING, PACE_STEP_RATE, LIVELINESS, DRINK_EVERY, DRINK_TUNE, CAN_LOOK, GRIP_CURL, MAX_FPS,
   INSPECT_EVERY, METER_TUNE } from './tuning.js';
 import { ClipPlayer, clipName } from './clips.js';
+import { ArmKeepOut } from './keepout.js';
 import * as chrome from './chrome.js';
 const { VRMLoaderPlugin, VRMUtils } = VRMNS;
 
@@ -43,7 +45,7 @@ let mixer = null;
 let vrm = null;
 let headBone = null;
 let headBase = new THREE.Quaternion();
-const morphMeshes = [];
+const morphs = { blink: [], mouth: [] };   // [influences array, index] pairs on a plain (non-VRM) model
 
 // The window grows with the size setting, so the avatar area grows with it.
 function applyScale(k) {
@@ -106,6 +108,7 @@ function setupModel(root, gltfClips) {
     for (const b of VRMNS.VRMHumanBoneList) bones[b] = vrm.humanoid.getNormalizedBoneNode(b);   // looked up once, used every frame
     relaxPose(); setupLegs(); setupGestures(); setupHandColliders(); setupHairPush(); setupProp(); setupMeter(); if (vrm.lookAt) vrm.lookAt.target = gaze;
     clips = new ClipPlayer(vrm);
+    keepOut = new ArmKeepOut(vrm);
     refreshClips();
   }
   root.traverse((o) => {
@@ -113,7 +116,12 @@ function setupModel(root, gltfClips) {
       headBone = o;
       headBase.copy(o.quaternion);
     }
-    if (!vrm && o.isMesh && o.morphTargetDictionary) morphMeshes.push(o);
+    if (!vrm && o.isMesh && o.morphTargetDictionary) {
+      for (const [name, idx] of Object.entries(o.morphTargetDictionary)) {
+        if (BLINK.test(name)) morphs.blink.push([o.morphTargetInfluences, idx]);
+        if (MOUTH.test(name)) morphs.mouth.push([o.morphTargetInfluences, idx]);
+      }
+    }
   });
 
   if (!vrm && gltfClips && gltfClips.length) {   // a plain .glb/.gltf model plays its own first animation
@@ -315,6 +323,7 @@ const FINGER_AMOUNTS = {
 };
 
 function setupGestures() {
+  const started = performance.now();
   try {
     const h = vrm.humanoid;
     const n = (b) => h.getNormalizedBoneNode(b);
@@ -465,8 +474,13 @@ function setupGestures() {
       const thumbNode = n(side + 'ThumbDistal');
       // Hand frame: dv = direction the fingers point, pn = direction the palm faces.
       let palmSgn = 1;
+      // Positions are read straight from the world matrices, which pose() brings up to date once per try:
+      // getWorldPosition would walk the whole chain up to the scene again for every point.
+      const at = (node, v) => v.setFromMatrixPosition(node.matrixWorld);
+      up.parent.updateWorldMatrix(true, false);
+      const pose = () => up.updateWorldMatrix(false, true);
       const handFrame = () => {
-        midP.getWorldPosition(mp); idxP.getWorldPosition(ip); litP.getWorldPosition(lq);
+        at(midP, mp); at(idxP, ip); at(litP, lq);
         dv.copy(mp).sub(hp).normalize();
         av.copy(lq).sub(ip).normalize();
         pn.copy(dv).cross(av).normalize().multiplyScalar(palmSgn);
@@ -476,7 +490,8 @@ function setupGestures() {
       if (useOrient) {
         // With the arm hanging, her palm faces her thigh: use that to find which way the palm normal points.
         up.rotation.set(0, 0, s * 1.3); lo.rotation.set(0, 0, 0); hand.rotation.set(0, 0, 0);
-        hand.getWorldPosition(hp);
+        pose();
+        at(hand, hp);
         handFrame();
         palmSgn = pn.dot(out) < 0 ? 1 : -1;
       }
@@ -484,20 +499,21 @@ function setupGestures() {
         up.rotation.set(p.fwd, p.twist, s * p.lower);
         lo.rotation.set(0, es * p.elbow, 0);
         hand.rotation.set(p.wx, p.wy, p.wz);
-        hand.getWorldPosition(hp);
-        lo.getWorldPosition(ep);
+        pose();
+        at(hand, hp);
+        at(lo, ep);
         let c = hp.distanceToSquared(target) * 400 * (o.handWeight !== undefined ? o.handWeight : 1);
-        if (o.rim && grip) { rimV.copy(grip.rim); hand.localToWorld(rimV); c += 500 * rimV.distanceToSquared(o.rim); }   // the can's rim
+        if (o.rim && grip) { rimV.copy(grip.rim).applyMatrix4(hand.matrixWorld); c += 500 * rimV.distanceToSquared(o.rim); }   // the can's rim
         mid.copy(ep).add(hp).multiplyScalar(0.5);
         const pad = o.handPad !== undefined ? o.handPad : 1.06;   // how far outside the coat the hand must stay
         c += 300 * (keepOut(ep, 1, hk) + keepOut(mid, 1, hk) + keepOut(hp, pad, hk));
         // The palm and fingers have size too, so keep the knuckles and fingertips out of the body as well.
         if (midP && tipNode) {
-          midP.getWorldPosition(kp);
-          tipNode.getWorldPosition(tq);
+          at(midP, kp);
+          at(tipNode, tq);
           tq.sub(kp).multiplyScalar(1.5).add(kp);                    // estimated fingertip
           c += 300 * (keepOut(kp, pad, hk) + keepOut(tq, pad - 0.02, hk));
-          if (thumbNode) { thumbNode.getWorldPosition(th); c += 300 * keepOut(th, pad - 0.02, hk); }
+          if (thumbNode) { at(thumbNode, th); c += 300 * keepOut(th, pad - 0.02, hk); }
         }
         if (useOrient) {
           handFrame();
@@ -680,7 +696,7 @@ function setupGestures() {
     for (const side of ['left', 'right']) if (!(restMiss[side] < 0.12)) delete poses.rest[side];
     gestureData.poses = poses;
     gestureData.ready = true;
-    console.log('[gestures] ready:', report.join(', '));
+    console.log('[gestures] ready in', Math.round(performance.now() - started), 'ms:', report.join(', '));
   } catch (err) {
     console.error('[gestures] setup failed, idle gestures disabled', err);
     gestureData.ready = false;
@@ -715,12 +731,8 @@ async function loadModel() {
 }
 
 // Morph targets (blink / mouth) are optional: only used if the model has them.
-function setMorph(regex, value) {
-  for (const m of morphMeshes) {
-    for (const [name, idx] of Object.entries(m.morphTargetDictionary)) {
-      if (regex.test(name)) m.morphTargetInfluences[idx] = value;
-    }
-  }
+function setMorph(list, value) {
+  for (const [infl, idx] of list) infl[idx] = value;
 }
 const BLINK = /blink|まばたき/i;
 const MOUTH = /^(aa?|mouth_?open|jaw_?open|あ|v_aa)$/i;
@@ -753,6 +765,7 @@ let modelScale = 1;   // how much the model was scaled to fit the window
 const clock = new THREE.Clock();
 const tmpQ = new THREE.Quaternion();
 const tmpE = new THREE.Euler();
+const _meterPos = new THREE.Vector3();
 let tilt = 0;
 
 const lerpP = (a, b, k) => {
@@ -760,7 +773,7 @@ const lerpP = (a, b, k) => {
   for (const key of PKEYS) o[key] = a[key] + (b[key] - a[key]) * k;
   return o;
 };
-const ease = (k) => { k = Math.min(1, Math.max(0, k)); return k * k * (3 - 2 * k); };
+const ease = (k) => { k = Math.min(1, Math.max(0, k)); return k * k * (3 - 2 * k); };   // smooth 0..1, clamped
 
 function pickWeighted(list, prev) {
   const items = list.filter(([k]) => k !== prev || k === 'none');
@@ -861,6 +874,41 @@ function canGripFrame() {
   return { hand, axis, center, rim };
 }
 
+// Props made of many small parts (the meter has about 300) are joined into one mesh per material: the same
+// look, but a handful of draw calls instead of hundreds, and far fewer objects to update every frame.
+function mergeByMaterial(root) {
+  root.updateMatrixWorld(true);
+  const rootInv = root.matrixWorld.clone().invert();
+  const groups = new Map();
+  root.traverse((o) => {
+    if (!o.isMesh || o.isSkinnedMesh || Array.isArray(o.material) || o.morphTargetInfluences) return;
+    const m = new THREE.Matrix4().multiplyMatrices(rootInv, o.matrixWorld);
+    if (m.determinant() <= 0) return;                 // mirrored parts would turn inside out
+    const g = o.geometry;
+    const sig = o.material.uuid + '|' + Object.keys(g.attributes).sort().map((k) => k + g.attributes[k].itemSize).join(',');
+    (groups.get(sig) || groups.set(sig, []).get(sig)).push({ o, m });
+  });
+  let before = 0, after = 0;
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    const indexed = list.every(({ o }) => o.geometry.index);
+    const geos = list.map(({ o, m }) => { const g = indexed ? o.geometry.clone() : o.geometry.toNonIndexed(); return g.applyMatrix4(m); });
+    const merged = mergeGeometries(geos, false);
+    geos.forEach((g) => g.dispose());
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, list[0].o.material);
+    mesh.name = list[0].o.material.name || 'merged';
+    root.add(mesh);
+    for (const { o } of list) { o.removeFromParent(); o.geometry.dispose(); }
+    before += list.length; after++;
+  }
+  // Drop the empty groups the parts leave behind.
+  const empty = [];
+  root.traverse((o) => { if (o !== root && !o.isMesh && !o.children.length) empty.push(o); });
+  empty.forEach((o) => o.removeFromParent());
+  return { before, after };
+}
+
 function loadPropModel() {
   return window.api.findProp().then((url) => {
     if (!url) return null;
@@ -912,7 +960,7 @@ async function setupProp() {
 function updateProp(dt, dr) {
   propVis += ((dr ? dr.canVis : 0) - propVis) * (1 - Math.exp(-dt * 14));
   if (!propRoot) return;
-  const s = easeInOut(Math.min(1, Math.max(0, propVis)));
+  const s = ease(propVis);
   propRoot.visible = s > 0.02;
   propRoot.scale.setScalar(Math.max(propBaseScale * s, 1e-4));
 }
@@ -950,7 +998,7 @@ function drinkTimeline(k) {
   let i = 0;
   while (i < DRINK_KEYS.length - 2 && k >= DRINK_KEYS[i + 1][0]) i++;
   const a = DRINK_KEYS[i], b = DRINK_KEYS[i + 1];
-  const u = easeInOut(Math.min(1, Math.max(0, (k - a[0]) / (b[0] - a[0]))));
+  const u = ease((k - a[0]) / (b[0] - a[0]));
   const mix = (x, y) => x + (y - x) * u;
   const info = { pose: lerpP(drinkPose(a[1]), drinkPose(b[1]), u), canVis: mix(a[2], b[2]), head: mix(a[3], b[3]), eyes: mix(a[4], b[4]), smile: mix(a[5], b[5]), turn: mix(a[6], b[6]), tilt: mix(a[7], b[7]) };
   if (a[1] === 'SipB' && b[1] === 'SipB') info.head += 0.04 * Math.max(0, Math.sin(k * 5.5));   // a gulp
@@ -977,6 +1025,8 @@ async function setupMeter() {
     const inner = await new Promise((resolve) => new GLTFLoader().load(url, (g) => resolve(g.scene), undefined,
       (err) => { console.warn('[meter] could not load the meter model', err); resolve(null); }));
     if (!inner) return;
+    const merged = mergeByMaterial(inner);
+    if (merged.before) console.log('[meter] joined', merged.before, 'parts into', merged.after, 'meshes');
     const env = makePropEnvironment();
     inner.traverse((o) => {
       if (!o.isMesh) return;
@@ -1054,7 +1104,7 @@ function inspectTimeline(k) {
   let i = 0;
   while (i < INSPECT_KEYS.length - 2 && k >= INSPECT_KEYS[i + 1][0]) i++;
   const a = INSPECT_KEYS[i], b = INSPECT_KEYS[i + 1];
-  const u = easeInOut(Math.min(1, Math.max(0, (k - a[0]) / (b[0] - a[0]))));
+  const u = ease((k - a[0]) / (b[0] - a[0]));
   const mix = (x, y) => x + (y - x) * u;
   const ka = gestureData.inspect[a[3]], kb = gestureData.inspect[b[3]];
   const fidget = 0.04 * Math.sin(k * 1.7) * Math.min(a[4], b[4]);   // her fingers never hold it perfectly still
@@ -1083,7 +1133,7 @@ function updateMeter(dt, ins) {
   inspSurprise += ((ins ? ins.surprise : 0) - inspSurprise) * f(6);
   if (!meterRoot) return;
   if (ins) { meterRoot.position.copy(ins.pos); meterRoot.quaternion.copy(ins.quat); }
-  const s = easeInOut(Math.min(1, Math.max(0, meterVis)));
+  const s = ease(meterVis);
   meterRoot.visible = s > 0.02;
   meterRoot.scale.setScalar(Math.max(meterScale * s, 1e-4));
 }
@@ -1138,6 +1188,7 @@ function springStep(s, target, dt, omega, zeta) {
 
 // Shoulders lead, elbows follow, wrists and fingers trail behind.
 const ARM_OMEGA = { fwd: 5, twist: 4.5, lower: 5, elbow: 6, curl: 3.5, grip: 5, wx: 3.5, wy: 3.5, wz: 3.5, shrug: 4 };
+const ARM_DAMPING = 0.82;   // below 1 the arms overshoot a touch and settle; much lower and they wobble like rubber
 const armSpr = {};
 const headSpr = { x: { x: 0, v: 0 }, y: { x: 0, v: 0 } };
 const shiftSpr = { x: 0, v: 0 };
@@ -1149,7 +1200,7 @@ let mouthAmp = 0;
 // the hand that brushes her hair. Values in radians; positive lean = chest up and back, positive headX = chin up,
 // positive headZ = head towards her left shoulder, positive headY = turned to her left.
 const posture = { lean: { x: 0, v: 0 }, headX: { x: 0, v: 0 }, headZ: { x: 0, v: 0 }, headY: { x: 0, v: 0 } };
-const smoothstep = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+const smoothstep = (a, b, x) => ease((x - a) / (b - a));
 function postureTarget(t) {
   const o = { lean: 0, headX: 0, headZ: 0, headY: 0 };
   const toHand = armCh.side === 'left' ? 1 : -1;        // head tilt / turn towards the side doing the gesture
@@ -1213,7 +1264,6 @@ function updateAttention(t, dt) {
 // While it plays, `pace` drives her position, which way she faces and her walk cycle.
 const pace = { on: false, state: 'idle', x: 0, dir: 1, yaw: 0, timer: 0, phase: 0, amp: 0, ampTarget: 0, until: 0 };
 let paceW = 0;   // 0..1, how much of the pacing is blended in (eases in and out)
-const easeInOut = (k) => k * k * (3 - 2 * k);
 
 // How far she may walk to each side while staying inside the window.
 function paceRange() {
@@ -1244,7 +1294,7 @@ function updatePace(dt, t) {
     const R = paceRange();
     if (pace.state === 'turnin') {                      // turn from facing you to facing along the walk
       const k = Math.min(1, pace.timer / 0.9);
-      pace.yaw = pace.dir * (Math.PI / 2) * easeInOut(k);
+      pace.yaw = pace.dir * (Math.PI / 2) * ease(k);
       pace.ampTarget = 0.3;
       if (k >= 1) { pace.state = 'walk'; pace.timer = 0; }
     } else if (pace.state === 'walk') {
@@ -1257,12 +1307,12 @@ function updatePace(dt, t) {
       }
     } else if (pace.state === 'turn') {                 // turn round to face you, then back the other way
       const k = Math.min(1, pace.timer / 1.3);
-      pace.yaw = pace.dir * (Math.PI / 2) * Math.cos(Math.PI * easeInOut(k));
+      pace.yaw = pace.dir * (Math.PI / 2) * Math.cos(Math.PI * ease(k));
       pace.ampTarget = 0.25;
       if (k >= 1) { pace.dir = -pace.dir; pace.state = 'walk'; pace.timer = 0; }
     } else if (pace.state === 'turnout') {              // face you again and stand still
       const k = Math.min(1, pace.timer / 0.9);
-      pace.yaw = pace.dir * (Math.PI / 2) * (1 - easeInOut(k));
+      pace.yaw = pace.dir * (Math.PI / 2) * (1 - ease(k));
       pace.ampTarget = 0.3 * (1 - k);
       pace.x += (0 - pace.x) * (1 - Math.exp(-dt * 5));   // drift the last few centimetres to the exact middle
       if (k >= 1) {
@@ -1323,6 +1373,7 @@ window.api.on('ui:gesture', playGesture);
 
 // Animation clips (.vrma, see clips.js). A clip takes the arm channel, so no gesture starts while it plays.
 let clips = null;        // the clip player, once her model has loaded
+let keepOut = null;      // keeps her arms out of her body (keepout.js)
 let clipList = [];       // [{ name, url, idle }] from her animations folder
 async function refreshClips() {
   try { clipList = await window.api.listClips(); } catch { clipList = []; }
@@ -1598,7 +1649,7 @@ function frame(now = 0) {
       const sp = armSpr[side] || (armSpr[side] = Object.fromEntries(PKEYS.map((key) => [key, { x: NEUTRAL[key], v: 0 }])));
       const tgt = armTarget(side, t);
       const quick = armCh.name === 'hair' ? 2.2 : armCh.name === 'armswing' ? 3 : armCh.name === 'drink' || armCh.name === 'inspect' ? 2 : 1;   // keyframed gestures chase faster
-      for (const key of PKEYS) cur[key] = springStep(sp[key], tgt[key] ?? cur[key], dt, ARM_OMEGA[key] * quick, 0.72);
+      for (const key of PKEYS) cur[key] = springStep(sp[key], tgt[key] ?? cur[key], dt, ARM_OMEGA[key] * quick, ARM_DAMPING);
       if (sh) sh.rotation.z = (gestureData.shrugSign[side] || -s) * (cur.shrug + (0.5 + 0.5 * breath) * 0.012);   // lifts with the arm, and a little on each breath in
       if (up) up.rotation.set(cur.fwd + wobble(t * 0.8, 13 + sd) * 0.02, cur.twist, s * cur.lower + s * (Math.sin(breathPhase + ph) * 0.012 + shift * 0.01 + wobble(t * 0.7, 15 + sd) * 0.015));
       if (lo) lo.rotation.set(0, es * (cur.elbow + wobble(t * 0.9, 16 + sd) * 0.03), 0);
@@ -1618,7 +1669,7 @@ function frame(now = 0) {
       3 * (1 - paceW * Math.abs(faceX))
     );
     if (meterRoot && inspW > 0.01) {          // her eyes on the meter while she holds it
-      gaze.position.lerp(meterRoot.getWorldPosition(new THREE.Vector3()), Math.min(1, inspW * meterVis));
+      gaze.position.lerp(meterRoot.getWorldPosition(_meterPos), Math.min(1, inspW * meterVis));
     }
 
     const em = vrm.expressionManager;
@@ -1650,6 +1701,7 @@ function frame(now = 0) {
       if (armCh.name !== 'clip' && clips.target > 0) clips.stop();   // a gesture or reply took over: blend back out
       clips.update(dt);
     }
+    if (keepOut) keepOut.apply(dt, clips && clips.weight > 0.01 ? 0 : 0.01);          // last word on the arms: never inside her body or coat
     pushHair(dt);
     vrm.update(dt);
   } else if (headBone) {
@@ -1658,10 +1710,10 @@ function frame(now = 0) {
     headBone.quaternion.copy(headBase).multiply(tmpQ);
   }
 
-  if (morphMeshes.length) {
+  if (morphs.blink.length || morphs.mouth.length) {
     if (t > nextBlink) { blinkEnd = t + 0.12; nextBlink = t + 2.5 + Math.random() * 3; }
-    setMorph(BLINK, t < blinkEnd ? 1 : 0);
-    setMorph(MOUTH, talking ? Math.abs(Math.sin(t * 11)) * 0.7 : 0);
+    setMorph(morphs.blink, t < blinkEnd ? 1 : 0);
+    setMorph(morphs.mouth, talking ? Math.abs(Math.sin(t * 11)) * 0.7 : 0);
   }
 
   renderer.render(scene, camera);
