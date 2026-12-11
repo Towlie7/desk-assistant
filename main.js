@@ -11,7 +11,7 @@ const { MOOD_NAMES, buildSystemText, stripMoodTags } = require('./mood/prompt');
 const { createMemoryStore } = require('./memory/store');
 const { parseMemoryTags, createMemoryStripper } = require('./memory/tags');
 const { searchSessions } = require('./memory/search');
-const { memorySection, recallSection } = require('./memory/prompt');
+const { memorySection, recallSection, factsWithinBudget } = require('./memory/prompt');
 const { createVoiceInstaller, silentWav, hasNvidiaGpu } = require('./voice/installer');
 const { createWhisperEngine } = require('./voice/engine');
 const voiceCatalog = require('./voice/catalog');
@@ -600,6 +600,38 @@ app.on('will-quit', () => {
 });
 
 // ------------------------------------------------------------------ settings and model IPC
+
+// ------------------------------------------------------------------ memory IPC (Settings > Memory)
+
+ipcMain.handle('memory:list', () => {
+  const facts = memory().facts();
+  return { facts, skipped: factsWithinBudget(facts).skipped, sessions: memory().listSessions() };
+});
+ipcMain.handle('memory:saveFact', (_e, f) => {
+  const text = String((f && f.text) || '').trim().slice(0, 300);
+  if (!text) return { error: 'A fact cannot be empty.' };
+  return memory().saveFact({ id: f && typeof f.id === 'string' ? f.id : undefined, text });
+});
+ipcMain.handle('memory:deleteFact', (_e, id) => { memory().deleteFact(String(id)); return true; });
+ipcMain.handle('memory:session', (_e, file) => memory().readSession(String(file)));
+ipcMain.handle('memory:deleteSession', (_e, file) => {
+  try { memory().deleteSession(String(file)); return true; } catch { return false; }
+});
+ipcMain.handle('memory:clear', async (e) => {
+  const owner = BrowserWindow.fromWebContents(e.sender) || win;
+  const r = await dialog.showMessageBox(owner, {
+    type: 'warning', buttons: ['Cancel', 'Clear all'], defaultId: 0, cancelId: 0,
+    message: 'Clear all of her memory?',
+    detail: 'This deletes every saved fact and every past conversation. It cannot be undone.'
+  });
+  if (r.response !== 1) return false;
+  memory().clearAll();
+  return true;
+});
+ipcMain.on('memory:open', () => {
+  fs.mkdirSync(memory().dir, { recursive: true });
+  shell.openPath(memory().dir);
+});
 
 ipcMain.handle('settings:get', () => publicSettings());
 

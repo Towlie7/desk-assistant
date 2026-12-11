@@ -42,6 +42,14 @@ test('replace of an unknown id adds the fact', () => {
   assert.deepEqual(s.facts().map((f) => f.text), ['X']);
 });
 
+test('adding a fact she already has does not duplicate it', () => {
+  const s = createMemoryStore(tmp(), quiet);
+  s.applyOps([{ type: 'add', text: 'Name is Sam' }]);
+  const changed = s.applyOps([{ type: 'add', text: ' name is sam.' }]);
+  assert.equal(s.facts().length, 1);
+  assert.equal(changed.length, 0);
+});
+
 test('ids sort numerically', () => {
   const s = createMemoryStore(tmp(), quiet);
   for (let i = 0; i < 11; i++) s.saveFact({ text: 'x' + i });

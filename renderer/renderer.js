@@ -2013,6 +2013,13 @@ async function sendNow({ text, el }) {
     const parts = sections.map((s) => ({ mood: moodsOn ? s.mood || guessMood(s.text) : null, text: s.text }));
     const shown = parts.map((s) => s.text).join(' ');
     streamEl.textContent = shown || '...';
+    if (res.noted && res.noted.length) {   // she saved something: a small "noted" mark, the facts on hover
+      const badge = document.createElement('span');
+      badge.className = 'noted';
+      badge.textContent = 'noted';
+      badge.title = res.noted.map((f) => f.text).join('\n');
+      streamEl.append(' ', badge);
+    }
     if (settings.voiceEnabled) speak(shown, parts);
     else {
       const last = parts[parts.length - 1];

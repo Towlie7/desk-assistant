@@ -15,6 +15,7 @@
     <symbol id="i-look" viewBox="0 0 24 24"><circle cx="12" cy="7" r="3.2"/><path d="M5.5 21c.6-4.4 3.1-7 6.5-7s5.9 2.6 6.5 7"/></symbol>
     <symbol id="i-window" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M3 9h18"/><circle cx="6.3" cy="6.8" r=".4"/></symbol>
     <symbol id="i-update" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4.5h-4.5"/></symbol>
+    <symbol id="i-memory" viewBox="0 0 24 24"><path d="M6.5 3.5h11v17l-5.5-3.6-5.5 3.6z"/><path d="M9.5 8h5M9.5 11h3.5"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
@@ -37,6 +38,7 @@
         <button class="tab" role="tab" data-page="look"><svg><use href="#i-look"/></svg><span class="no" aria-hidden="true">No.4</span>Appearance</button>
         <button class="tab" role="tab" data-page="window"><svg><use href="#i-window"/></svg><span class="no" aria-hidden="true">No.5</span>Behaviour</button>
         <button class="tab" role="tab" data-page="updates"><svg><use href="#i-update"/></svg><span class="no" aria-hidden="true">No.6</span>Updates<span id="updDot" class="dot" hidden></span></button>
+        <button class="tab" role="tab" data-page="memory"><svg><use href="#i-memory"/></svg><span class="no" aria-hidden="true">No.7</span>Memory</button>
       </div>
       <div class="side-foot" id="s-versionshort"></div>
     </nav>
@@ -221,6 +223,43 @@
               <span><b>Click through empty space</b><small>Clicks around her reach the windows behind.</small></span>
               <input id="s-through" type="checkbox" class="switch">
             </label>
+          </div>
+        </section>
+
+        <!-- Memory -->
+        <section class="page" data-page="memory" data-title="Memory" data-sub="What she remembers about you. Stored only on this PC.">
+          <div class="card list">
+            <label class="switchrow">
+              <span><b>Remember things on her own</b><small>She saves your name, preferences and plans as you talk, and says "noted".</small></span>
+              <input id="s-memauto" type="checkbox" class="switch">
+            </label>
+            <label class="switchrow">
+              <span><b>Keep past conversations</b><small>So she can look up what you said before, when you ask her.</small></span>
+              <input id="s-memkeep" type="checkbox" class="switch">
+            </label>
+          </div>
+          <div class="card mem-live">
+            <div class="mem-head"><b>What she knows about you</b><small id="m-factcount"></small></div>
+            <ul id="m-facts" class="mem-list"></ul>
+            <form id="m-addform" class="mem-add">
+              <input id="m-add" type="text" maxlength="300" placeholder="Add something for her to remember" autocomplete="off">
+              <button class="ghost" type="submit">Add</button>
+            </form>
+          </div>
+          <div class="card mem-live">
+            <div class="mem-head"><b>Past conversations</b><small id="m-sesscount"></small></div>
+            <ul id="m-sessions" class="mem-list"></ul>
+            <div id="m-view" class="mem-view" hidden></div>
+          </div>
+          <div class="card status-card mem-live">
+            <div>
+              <b>Changes to facts and conversations apply at once.</b>
+              <small>Only her facts go with each message; past conversations only when she looks something up.</small>
+            </div>
+            <div class="actions">
+              <button id="m-open" class="ghost" type="button"><svg><use href="#i-folder"/></svg>Open folder</button>
+              <button id="m-clear" class="danger" type="button">Clear all</button>
+            </div>
           </div>
         </section>
 

@@ -10,6 +10,8 @@ const path = require('path');
 const SESSION_NAME = /^\d{4}-\d{2}-\d{2}_\d{6}\.json$/;
 const pad = (n) => String(n).padStart(2, '0');
 const idNum = (id) => Number(String(id).slice(1)) || 0;
+const norm = (t) => String(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const sameText = (a, b) => norm(a) === norm(b);
 
 function createMemoryStore(dir, { now = () => new Date(), idleMs = 2 * 3600000, log = console.warn } = {}) {
   const factsFile = path.join(dir, 'facts.json');
@@ -66,6 +68,7 @@ function createMemoryStore(dir, { now = () => new Date(), idleMs = 2 * 3600000, 
     const changed = [];
     let dirty = false;
     for (const op of ops || []) {
+      if (op.type === 'add' && list.some((f) => sameText(f.text, op.text))) continue;   // she already knows it
       if (op.type === 'add' || op.type === 'replace') {
         changed.push(upsert(list, op.type === 'replace' ? op.id : null, op.text));
         dirty = true;

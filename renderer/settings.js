@@ -16,6 +16,7 @@
     $('pageSub').textContent = page.dataset.sub;
     $('pages').scrollTop = 0;
     try { localStorage.setItem('settingsPage', page.dataset.page); } catch { /* not important */ }
+    if (page.dataset.page === 'memory') fillMemory();
   }
   tabs.forEach((t) => t.addEventListener('click', () => showPage(t.dataset.page)));
   // Up and down arrows move between sections, like a list.
@@ -338,6 +339,8 @@
     $('s-top').checked = !!settings.alwaysOnTop;
     $('s-idle').checked = settings.idleGestures !== false;
     $('s-moods').checked = settings.moods !== false;
+    $('s-memauto').checked = settings.memoryAuto !== false;
+    $('s-memkeep').checked = settings.memoryKeepSessions !== false;
     $('s-through').checked = settings.clickThrough !== false;
     $('s-scale').value = settings.modelScale || 1;
     for (const r of document.querySelectorAll('input[name=framing]')) r.checked = r.value === settings.framing;
@@ -373,8 +376,77 @@
     setStatus('Unsaved changes', 'dirty');
   }
   // Typing in the token box during an update check is not a change to the rest, but it is still unsaved.
-  $('pages').addEventListener('input', (e) => { if (e.target.matches('input, textarea, select') && e.target.name !== 'vi-engine') markDirty(); });
-  $('pages').addEventListener('change', (e) => { if (e.target.matches('input, select') && e.target.name !== 'vi-engine') markDirty(); });   // the engine is a choice for Install, not a setting
+  // Facts and past conversations (.mem-live) are saved as they change, so they are not unsaved settings.
+  const isSetting = (t) => t.matches('input, textarea, select') && t.name !== 'vi-engine' && !t.closest('.mem-live');
+  $('pages').addEventListener('input', (e) => { if (isSetting(e.target)) markDirty(); });
+  $('pages').addEventListener('change', (e) => { if (isSetting(e.target)) markDirty(); });   // the engine is a choice for Install, not a setting
+
+  // ---------------------------------------------------------------- memory
+  const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); };
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const iconBtn = (title) => { const b = el('button', 'iconbtn mem-del'); b.type = 'button'; b.title = title; b.setAttribute('aria-label', title); b.innerHTML = '<svg><use href="#i-close"/></svg>'; return b; };
+
+  async function fillMemory() {
+    const m = await window.api.memoryList();
+    const facts = $('m-facts');
+    facts.textContent = '';
+    for (const f of m.facts) {
+      const li = el('li', 'mem-fact');
+      const input = el('input');
+      input.type = 'text'; input.maxLength = 300; input.value = f.text; input.title = 'Saved ' + when(f.updated);
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); });
+      input.addEventListener('change', async () => {
+        const res = await window.api.memorySaveFact({ id: f.id, text: input.value });
+        if (res && res.error) input.value = f.text; else f.text = input.value.trim();
+      });
+      const del = iconBtn('Forget this');
+      del.addEventListener('click', async () => { await window.api.memoryDeleteFact(f.id); fillMemory(); });
+      li.append(input, del);
+      facts.append(li);
+    }
+    $('m-factcount').textContent = m.facts.length
+      ? m.facts.length + ' saved' + (m.skipped ? ' · ' + m.skipped + ' not being sent (over the limit)' : '')
+      : 'Nothing yet';
+
+    const list = $('m-sessions');
+    list.textContent = '';
+    for (const s of m.sessions) {
+      const li = el('li', 'mem-session');
+      const open = el('button', 'mem-open');
+      open.type = 'button';
+      open.append(el('b', '', when(s.started)), el('small', '', s.count + ' messages · ' + (s.first || '')));
+      open.addEventListener('click', () => showSession(s.file));
+      const del = iconBtn('Delete this conversation');
+      del.addEventListener('click', async () => { await window.api.memoryDeleteSession(s.file); $('m-view').hidden = true; fillMemory(); });
+      li.append(open, del);
+      list.append(li);
+    }
+    $('m-sesscount').textContent = m.sessions.length ? m.sessions.length + ' kept' : 'None yet';
+  }
+
+  async function showSession(file) {
+    const s = await window.api.memorySession(file);
+    const view = $('m-view');
+    view.textContent = '';
+    if (!s) { view.hidden = true; return; }
+    const head = el('div', 'mem-head');
+    head.append(el('b', '', when(s.started)));
+    const x = iconBtn('Close');
+    x.addEventListener('click', () => { view.hidden = true; });
+    head.append(x);
+    view.append(head);
+    for (const msg of s.messages) view.append(el('p', 'mem-line ' + (msg.role === 'user' ? 'you' : 'her'), msg.text));
+    view.hidden = false;
+    view.scrollIntoView({ block: 'nearest' });
+  }
+
+  $('m-addform').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const res = await window.api.memorySaveFact({ text: $('m-add').value });
+    if (res && !res.error) { $('m-add').value = ''; fillMemory(); }
+  });
+  $('m-open').addEventListener('click', () => window.api.memoryOpen());
+  $('m-clear').addEventListener('click', async () => { if (await window.api.memoryClear()) { $('m-view').hidden = true; fillMemory(); } });
 
   async function save() {
     const btn = $('s-save');
@@ -400,6 +472,8 @@
         alwaysOnTop: $('s-top').checked,
         idleGestures: $('s-idle').checked,
         moods: $('s-moods').checked,
+        memoryAuto: $('s-memauto').checked,
+        memoryKeepSessions: $('s-memkeep').checked,
         clickThrough: $('s-through').checked,
         autoUpdate: $('s-autoupdate').checked,
         updateRepo: $('s-repo').value,

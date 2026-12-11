@@ -106,3 +106,10 @@ button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 #mic.transcribing { color: var(--accent); opacity: .85; animation: micPulse .6s ease-in-out infinite; }
 @keyframes micPulse { 50% { box-shadow: 0 0 0 4px var(--accent-soft); } }
 .msg.user.waiting { opacity: .6; }
+
+/* she saved something to memory (see sendNow) */
+.msg .noted {
+  display: inline-block; margin-left: 4px; padding: 0 6px; vertical-align: 1px;
+  font-size: 10.5px; line-height: 16px; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--accent); border: 1px solid var(--accent); border-radius: 8px; opacity: 0.85; cursor: default;
+}
