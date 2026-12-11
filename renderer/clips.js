@@ -13,6 +13,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMAnimationLoaderPlugin, createVRMAnimationHumanoidTracks } from '@pixiv/three-vrm-animation';
 
 const SKIP_BONES = new Set(['leftEye', 'rightEye']);   // her eyes keep following whatever has her attention
+const MIN_PLAY = 2.5;   // seconds: shorter clips are repeated until they have played this long
 const smooth = (k) => k * k * (3 - 2 * k);
 
 const _own = new THREE.Quaternion(), _a = new THREE.Quaternion(), _b = new THREE.Quaternion();
@@ -75,24 +76,28 @@ export class ClipPlayer {
   }
 
   // Plays a clip once (or over and over with loop), blending in from whatever she is doing.
-  // Resolves to the clip's length in seconds.
+  // A very short clip (a single wave cycle, say) is repeated until it has played for at least
+  // MIN_PLAY seconds, so it is not over before it has blended in.
+  // Resolves to how long it will play, in seconds (one cycle when looping).
   async play(url, { loop = false } = {}) {
     const clip = await this.load(url);
     if (this.cur && this.weight > 0.01) { this.prev = this.cur; this.xfade = 0; }   // switch smoothly
     else { this.prev = null; this.xfade = 1; }
-    this.cur = { clip, time: 0, loop };
+    const reps = Math.max(1, Math.ceil(MIN_PLAY / clip.duration - 1e-6));
+    this.cur = { clip, time: 0, wrap: loop || reps > 1, left: loop ? Infinity : reps * clip.duration };
     this.target = 1;
-    return clip.duration;
+    return loop ? clip.duration : this.cur.left;
   }
 
   // Blends back to her own animation.
-  stop() { this.target = 0; if (this.cur) this.cur.loop = false; }
+  stop() { this.target = 0; if (this.cur) this.cur.left = 0; }
 
   get playing() { return this.target > 0 || this.weight > 0.001; }
 
   static advance(p, dt) {
     p.time += dt;
-    if (p.loop) p.time %= p.clip.duration;
+    p.left -= dt;
+    if (p.wrap) p.time %= p.clip.duration;
     else p.time = Math.min(p.time, p.clip.duration);
   }
 
@@ -101,7 +106,7 @@ export class ClipPlayer {
     const cur = this.cur;
     if (!cur) return;
     ClipPlayer.advance(cur, dt);
-    if (!cur.loop && cur.time >= cur.clip.duration - this.fade) this.target = 0;   // ends: blend out in time
+    if (cur.left <= this.fade) this.target = 0;   // ends: blend out in time
     const prev = this.prev;
     if (prev) {
       ClipPlayer.advance(prev, dt);
