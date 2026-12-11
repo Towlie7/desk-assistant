@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { parseMemoryTags, createMemoryStripper, MEMORY_TAGS } = require('../memory/tags.js');
+const { parseMemoryTags, createMemoryStripper, allowedOps, MEMORY_TAGS } = require('../memory/tags.js');
 
 test('add parsed, mood tags kept', () => {
   const r = parseMemoryTags('[happy] Noted. [remember: Name is Sam]');
@@ -75,6 +75,31 @@ test('stripper passes mood tags', () => {
 test('stripper releases an unclosed bracket at the end', () => {
   const { outs, end } = run(['See [remember: this never closes']);
   assert.equal(outs.join('') + end, 'See [remember: this never closes');
+});
+
+test('stripper holds a tag that contains a bracket', () => {
+  const { outs, end } = run(['Noted. [remember: likes [Rust', '] and Go]', ' ok']);
+  for (const o of outs) assert.ok(!o.includes('remember'), JSON.stringify(o));
+  assert.ok(!end.includes('remember'));
+});
+
+test('stripper holds a very long fact until it closes', () => {
+  const long = 'x'.repeat(900);
+  const { outs, end } = run(['Noted. [remember: ', long.slice(0, 450), long.slice(450), '] Done']);
+  assert.equal(outs.join('') + end, 'Noted.  Done');
+});
+
+test('fact text is capped at 300 characters', () => {
+  const r = parseMemoryTags('[remember: ' + 'y'.repeat(500) + ']');
+  assert.equal(r.ops[0].text.length, 300);
+});
+
+test('forget only counts when the user asked to forget', () => {
+  const ops = [{ type: 'forget', id: 'f3' }, { type: 'add', text: 'A' }];
+  assert.deepEqual(allowedOps(ops, 'how does forgetting work?').map((o) => o.type), ['add']);
+  assert.deepEqual(allowedOps(ops, 'Please forget my address').map((o) => o.type), ['forget', 'add']);
+  assert.deepEqual(allowedOps(ops, "don't remember that").map((o) => o.type), ['forget', 'add']);
+  assert.deepEqual(allowedOps(ops, 'delete that from your memory').map((o) => o.type), ['forget', 'add']);
 });
 
 test('tag names', () => assert.deepEqual(MEMORY_TAGS, ['remember', 'forget', 'recall']));

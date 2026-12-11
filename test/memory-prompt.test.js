@@ -47,3 +47,12 @@ test('recall section lists hits with dates', () => {
 });
 
 test('recall with no hits says she does not remember', () => assert.ok(recallSection([]).includes('do not remember')));
+
+test('claude system blocks: cached base, one-off recall left uncached', () => {
+  const { claudeSystemBlocks } = require('../memory/prompt.js');
+  assert.deepEqual(claudeSystemBlocks('BASE'), [{ type: 'text', text: 'BASE', cache_control: { type: 'ephemeral' } }]);
+  assert.deepEqual(claudeSystemBlocks('BASE', 'FOUND'), [
+    { type: 'text', text: 'BASE', cache_control: { type: 'ephemeral' } },
+    { type: 'text', text: 'FOUND' }
+  ]);
+});

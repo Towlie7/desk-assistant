@@ -9,9 +9,9 @@ const { createUpdater, parseRepo } = require('./updater');
 const { VOICE_DEFAULTS, sanitizeVoiceSettings } = require('./voice/settings');
 const { MOOD_NAMES, buildSystemText, stripMoodTags } = require('./mood/prompt');
 const { createMemoryStore } = require('./memory/store');
-const { parseMemoryTags, createMemoryStripper } = require('./memory/tags');
+const { parseMemoryTags, createMemoryStripper, allowedOps } = require('./memory/tags');
 const { searchSessions } = require('./memory/search');
-const { memorySection, recallSection, factsWithinBudget } = require('./memory/prompt');
+const { memorySection, recallSection, factsWithinBudget, claudeSystemBlocks } = require('./memory/prompt');
 const { createVoiceInstaller, silentWav, hasNvidiaGpu } = require('./voice/installer');
 const { createWhisperEngine } = require('./voice/engine');
 const voiceCatalog = require('./voice/catalog');
@@ -1025,21 +1025,20 @@ function trimHistory() {
   while (history.length && history[0].role !== 'user') history.shift(); // APIs want the first message from the user
 }
 
-// recallText: what a [recall: ...] found, for the second request of a recall only.
-function systemText(cfg, recallText = '') {
+function systemText(cfg) {
   let mem = '';
   try {
     mem = memorySection({ facts: memory().facts(), today: todayLocal(), auto: settings.memoryAuto !== false });
   } catch (err) {
     console.warn('[memory] left out of this message:', err.message);
   }
-  if (recallText) mem += '\n\n' + recallText;
   return buildSystemText(settings.systemPrompt, cfg, settings.moods !== false, mem);
 }
 
 // Prompt caching: the system text and the conversation so far are marked for caching, so later
 // messages in the same chat pay much less for them. Below the model's minimum size it does nothing.
-async function chatClaude(key, cfg, onDelta, system) {
+// extra: what a [recall: ...] found, for the second request of a recall only.
+async function chatClaude(key, cfg, onDelta, system, extra = '') {
   const client = new Anthropic({ apiKey: key });
   const messages = history.map((m, i) => i === history.length - 1
     ? { role: m.role, content: [{ type: 'text', text: m.content, cache_control: { type: 'ephemeral' } }] }
@@ -1047,7 +1046,7 @@ async function chatClaude(key, cfg, onDelta, system) {
   const stream = client.messages.stream({
     model: cfg.model,
     max_tokens: 1024,
-    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+    system: claudeSystemBlocks(system, extra),
     messages
   });
   stream.on('text', onDelta);
@@ -1100,12 +1099,12 @@ async function postChat(url, key, body, model) {
 }
 
 // Gemini, Groq, Ollama, Amazon Bedrock and most other services speak the same "OpenAI-style" API.
-async function chatOpenAIStyle(id, key, cfg, onDelta, system) {
+async function chatOpenAIStyle(id, key, cfg, onDelta, system, extra = '') {
   const bases = endpointsFor(id, cfg);
   const body = {
     model: cfg.model,
     stream: true,
-    messages: [{ role: 'system', content: system }, ...history]
+    messages: [{ role: 'system', content: extra ? system + '\n\n' + extra : system }, ...history]
   };
   if (id === 'gemini') body.reasoning_effort = 'low'; // keep replies quick
 
@@ -1165,24 +1164,24 @@ ipcMain.handle('chat:send', async (e, text) => {
     history.push({ role: 'user', content: text0 });
     pushed = true;
     // One request; memory tags never reach the page.
-    const ask = async (system) => {
+    const ask = async (system, extra) => {
       const strip = createMemoryStripper();
       const send = (t) => { if (t && epoch === chatEpoch) e.sender.send('chat:delta', t); };
       const onDelta = (t) => send(strip.push(t));
       const raw = id === 'claude'
-        ? await chatClaude(key, cfg, onDelta, system)
-        : await chatOpenAIStyle(id, key, cfg, onDelta, system);
+        ? await chatClaude(key, cfg, onDelta, system, extra)
+        : await chatOpenAIStyle(id, key, cfg, onDelta, system, extra);
       const parsed = parseMemoryTags(raw);
       if (!parsed.recall) send(strip.end());
       return parsed;
     };
     let reply = await ask(systemText(cfg));
-    const ops = reply.ops.slice();
+    const ops = allowedOps(reply.ops, text0);
     if (reply.recall) {                  // she asked to look in past conversations: search, then ask again
       const hits = searchSessions(memory().allSessions(), reply.recall);
       console.log('[memory] recall', JSON.stringify(reply.recall), '->', hits.length, 'hits');
-      reply = await ask(systemText(cfg, recallSection(hits)));
-      ops.push(...reply.ops);
+      reply = await ask(systemText(cfg), recallSection(hits));
+      ops.push(...allowedOps(reply.ops, text0));
     }
     const answer = reply.text;
     let noted = [];

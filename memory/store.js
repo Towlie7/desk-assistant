@@ -43,7 +43,17 @@ function createMemoryStore(dir, { now = () => new Date(), idleMs = 2 * 3600000, 
   }
 
   const sortFacts = (list) => list.slice().sort((a, b) => idNum(a.id) - idNum(b.id));
-  const saveFacts = (list) => writeJson(factsFile, { version: 1, facts: sortFacts(list) });
+  // A facts file that cannot be read (hand-edited, half-written) is kept as facts.json.bad before it
+  // is replaced, so whatever was in it can still be recovered by hand.
+  function keepDamaged() {
+    let raw;
+    try { raw = fs.readFileSync(factsFile, 'utf8'); } catch { return; }
+    try { JSON.parse(raw); } catch {
+      fs.renameSync(factsFile, factsFile + '.bad');
+      log('[memory] facts.json could not be read; kept it as facts.json.bad');
+    }
+  }
+  const saveFacts = (list) => { keepDamaged(); writeJson(factsFile, { version: 1, facts: sortFacts(list) }); };
   const nextId = (list) => 'f' + (list.reduce((m, f) => Math.max(m, idNum(f.id)), 0) + 1);
 
   function facts() {

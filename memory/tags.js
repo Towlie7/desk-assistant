@@ -9,7 +9,16 @@
 const MEMORY_TAGS = ['remember', 'forget', 'recall'];
 
 const TAG = /\[\s*(?:remember(?:\s+(f\d+))?\s*:\s*([^\]]*?)\s*|forget\s+(f\d+)\s*|recall\s*:\s*([^\]]*?)\s*)\]/gi;
-const MAX_HOLD = 400;   // an unclosed "[remember: ..." longer than this is just text
+const MAX_HOLD = 1500;  // an unclosed "[remember: ..." longer than this is just text
+const MAX_FACT = 300;   // a saved fact is cut to this many characters (the same limit as in Settings)
+
+// She forgets only when the user asked her to, so a [forget f3] written while explaining something
+// is never acted on.
+const ASKED_TO_FORGET = /\b(forget|remove|delete|erase|wipe|unremember|stop remembering)\b|\bdon'?t remember\b|\bdo not remember\b/i;
+function allowedOps(ops, userText) {
+  const asked = ASKED_TO_FORGET.test(String(userText || ''));
+  return (ops || []).filter((op) => op.type !== 'forget' || asked);
+}
 
 // Is there visible text in s, ignoring whole [bracketed] parts (with the markdown or colon a model may
 // put around a mood tag, like *[thinking]* or [thinking]:) and a trailing unclosed "[..."?
@@ -35,7 +44,8 @@ function parseMemoryTags(text) {
   TAG.lastIndex = 0;
   while ((m = TAG.exec(text))) {
     if (m[2] !== undefined) {
-      if (m[2]) ops.push(m[1] ? { type: 'replace', id: m[1].toLowerCase(), text: m[2] } : { type: 'add', text: m[2] });
+      const t = m[2].slice(0, MAX_FACT).trim();
+      if (t) ops.push(m[1] ? { type: 'replace', id: m[1].toLowerCase(), text: t } : { type: 'add', text: t });
     } else if (m[3]) {
       ops.push({ type: 'forget', id: m[3].toLowerCase() });
     } else if (m[4] !== undefined && !recall && m[4] && !hasVisible(text.slice(0, m.index))) {
@@ -78,9 +88,11 @@ function createMemoryStripper() {
       if (!hasVisible(buf)) return '';
       started = true;
     }
+    // Hold from the first "[" that could still grow into a memory tag (a fact may contain "[" itself).
     let cut = buf.length;
-    const i = buf.lastIndexOf('[');
-    if (i >= 0 && buf.indexOf(']', i) < 0 && couldBeMemoryTag(buf.slice(i))) cut = i;
+    for (let i = buf.indexOf('['); i >= 0; i = buf.indexOf('[', i + 1)) {
+      if (buf.indexOf(']', i) < 0 && couldBeMemoryTag(buf.slice(i))) { cut = i; break; }
+    }
     const out = buf.slice(0, cut);
     buf = buf.slice(cut);
     return out;
@@ -96,4 +108,4 @@ function createMemoryStripper() {
   return { push, end };
 }
 
-module.exports = { MEMORY_TAGS, parseMemoryTags, createMemoryStripper };
+module.exports = { MEMORY_TAGS, MAX_FACT, parseMemoryTags, createMemoryStripper, allowedOps };

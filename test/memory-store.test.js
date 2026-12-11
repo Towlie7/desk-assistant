@@ -72,6 +72,14 @@ test('corrupt facts file reads as empty and is left alone', () => {
   assert.equal(fs.readFileSync(path.join(dir, 'facts.json'), 'utf8'), '{oops');
 });
 
+test('a damaged facts file is kept as facts.json.bad when a new fact is saved', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'facts.json'), '{oops');
+  createMemoryStore(dir, quiet).saveFact({ text: 'A' });
+  assert.equal(fs.readFileSync(path.join(dir, 'facts.json.bad'), 'utf8'), '{oops');
+  assert.deepEqual(createMemoryStore(dir, quiet).facts().map((f) => f.text), ['A']);
+});
+
 test('sessions split after a long gap', () => {
   const c = clock();
   const s = createMemoryStore(tmp(), { ...quiet, now: c.now });

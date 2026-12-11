@@ -44,4 +44,12 @@ function recallSection(hits) {
     '\nAnswer from this. Do not write a recall tag again.';
 }
 
-module.exports = { MAX_FACT_CHARS, factsWithinBudget, memorySection, recallSection };
+// Claude's system prompt as blocks: the usual text is cached; what a recall found is used once, so it
+// goes in its own block after the cache mark and never rewrites the cache.
+function claudeSystemBlocks(system, extra = '') {
+  const blocks = [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }];
+  if (extra) blocks.push({ type: 'text', text: extra });
+  return blocks;
+}
+
+module.exports = { MAX_FACT_CHARS, factsWithinBudget, memorySection, recallSection, claudeSystemBlocks };
