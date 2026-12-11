@@ -4,7 +4,10 @@
 // can create its own release, leaving two drafts with the files split between them (the updater then misses
 // the .blockmap or latest.yml). Creating the draft first means every upload finds it and goes to one place.
 //
-// Usage:  npm run release
+// Usage:  npm run release           public build (no models), to the repository in build.publish
+//         npm run release:private   private build: also carries the models folder (her model, props and
+//                                   animations), and goes to the private repository <repo>-private instead.
+//                                   Her model's license does not allow sharing it, so this one never goes public.
 // Token:  uses $env:GH_TOKEN if set, otherwise asks the GitHub CLI (`gh auth token`) for your login.
 
 const { execFileSync, spawnSync } = require('child_process');
@@ -13,7 +16,9 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-const gh = (pkg.build.publish || []).find(p => p.provider === 'github');
+const PRIVATE = process.argv.includes('--private');
+const publicGh = (pkg.build.publish || []).find(p => p.provider === 'github');
+const gh = publicGh && PRIVATE ? { ...publicGh, repo: `${publicGh.repo}-private`, private: true } : publicGh;
 const tag = `v${pkg.version}`;
 const NEEDED = [`Desk-Assistant-Setup-${pkg.version}.exe`, `Desk-Assistant-Setup-${pkg.version}.exe.blockmap`, 'latest.yml'];
 
@@ -56,10 +61,32 @@ function warnIfUncommitted() {
   } catch { /* git not on PATH: skip the check */ }
 }
 
+// The private build's settings: the usual ones, plus the models folder, published to the private repository.
+function writePrivateConfig() {
+  const models = path.join(root, 'models');
+  let files = [];
+  try { files = fs.readdirSync(models); } catch { /* checked below */ }
+  if (!files.some(f => /\.(vrm|glb|gltf)$/i.test(f))) fail('there is no model (.vrm, .glb or .gltf) in the models folder to include.');
+  const config = {
+    ...pkg.build,
+    files: [...pkg.build.files, 'models/**/*', '!models/**/PUT_*.txt'],
+    publish: [{ provider: 'github', owner: gh.owner, repo: gh.repo, private: true }],
+  };
+  const file = path.join(root, 'dist', 'private-build.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(config, null, 2));
+  return file;
+}
+
 async function main() {
   if (!gh || !gh.owner || gh.owner === 'YOUR_GITHUB_NAME') fail('set build.publish owner/repo in package.json.');
   const repo = `/repos/${gh.owner}/${gh.repo}`;
   const token = getToken();
+  console.log(PRIVATE ? `Private build (with the models folder) for ${gh.owner}/${gh.repo}.` : `Public build for ${gh.owner}/${gh.repo}.`);
+  if (PRIVATE) {
+    const info = await api(token, 'GET', repo);
+    if (!info.private) fail(`${gh.owner}/${gh.repo} is not private. The private build carries her model, which must not be shared.`);
+  }
   warnIfUncommitted();
 
   // Find the release for this version, the same way electron-builder does (drafts have no git tag yet).
@@ -84,7 +111,9 @@ async function main() {
 
   // Build and upload. electron-builder finds the draft above and uploads every file into it.
   const cli = require.resolve('electron-builder/cli.js', { paths: [root] });
-  const run = spawnSync(process.execPath, [cli, '--win', 'nsis', '--publish', 'always'], {
+  const args = [cli, '--win', 'nsis', '--publish', 'always'];
+  if (PRIVATE) args.push('--config', writePrivateConfig());
+  const run = spawnSync(process.execPath, args, {
     cwd: root,
     stdio: 'inherit',
     env: { ...process.env, GH_TOKEN: token },

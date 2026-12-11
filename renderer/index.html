@@ -92,6 +92,11 @@
       <input id="s-repo" type="text" placeholder="owner/name (blank = the official repository)" autocomplete="off" spellcheck="false">
       <small id="s-version"></small>
     </label>
+    <label>Update token (only for a private repository)
+      <input id="s-token" type="password" placeholder="github_pat_..." autocomplete="off" spellcheck="false">
+      <small id="s-tokenhint"></small>
+    </label>
+    <button id="s-cleartoken" class="quiet" type="button" hidden>Remove saved token</button>
     <div class="row">
       <button id="s-checkupdate" class="quiet" type="button">Check for updates now</button>
       <button id="s-installupdate" type="button" hidden>Restart to install</button>

@@ -160,7 +160,8 @@ Other settings (personality prompt, framing, turning the model around) are in th
       clips.js         Plays .vrma and Mixamo .fbx animation clips, blended with her own animation
       tuning.js        Numbers you are likely to tweak
     updater.js         Checks GitHub for new versions and installs them
-    scripts/release.js Builds the installer and uploads it to a draft GitHub release (npm run release)
+    scripts/release.js Builds the installer and uploads it to a draft GitHub release (npm run release,
+                       or npm run release:private for the build with your models, to the private repository)
     scripts/make-sample-clip.js  Writes a sample wave clip to models/animations
     models/            Her model, when running from source (installed copies use a folder in your user data)
 
@@ -190,8 +191,8 @@ six hours) or when you ask: right-click her > **Check for updates...**, or **Set
 
 ### Setting it up (once)
 
-1. Create a **public** repository on GitHub (private repositories are not supported). Do not put your model or
-   any key in it: the `.gitignore` here already leaves out `models/` and common key files.
+1. Create a **public** repository on GitHub for the code (for a private one, see "Private builds" below). Do not
+   put your model or any key in it: the `.gitignore` here already leaves out `models/` and common key files.
 2. In `package.json`, under `build.publish`, replace `YOUR_GITHUB_NAME` (and the repository name, if different).
 3. That's all: she checks the repository named in `build.publish` by default. Settings > **GitHub repository for
    updates** can point her at a different `owner/name`; leaving it blank goes back to the default.
@@ -212,6 +213,25 @@ six hours) or when you ask: right-click her > **Check for updates...**, or **Set
    unpublished version replaces the draft's files.
 4. Open the draft on GitHub, add release notes if you like, and press **Publish release**. Drafts are invisible
    to the updater until you publish them.
+
+### Private builds (your model and animations included)
+
+Most model licenses (and Mixamo's terms) forbid sharing the files, so they never go in the public build. For your
+own PCs there is a private build that carries the whole `models` folder (model, props, animations) and is
+published to a **private** repository named like the public one plus `-private` (for example
+`yourname/desk-assistant-private`):
+
+1. Create that repository on GitHub as **private**, with a README so it has a first commit.
+2. `npm run release:private` builds the installer with `models` inside and uploads a draft there. It refuses to run
+   if the repository is not private. Publish the draft on GitHub as usual.
+3. Make a token she can update with: GitHub > Settings > Developer settings > **Fine-grained tokens** > Generate
+   new token. Repository access: **Only select repositories** > the private one. Permissions: **Contents: Read-only**
+   (nothing else). Give it a long expiry.
+4. Install the private build once (download it from the private release page while signed in to GitHub). In
+   Settings, paste the token into **Update token** and press **Check for updates now**. The private build already
+   points at the private repository. The token is stored encrypted, like your API keys.
+
+Models in your user models folder still win over the ones built in, so you can change her without a new build.
 
 Updates are checked against files you publish yourself, but the program is not code-signed, so Windows treats it as
 from an unknown publisher. Keep your GitHub account secure (two-factor sign-in), since whoever can publish to the

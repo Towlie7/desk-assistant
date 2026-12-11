@@ -1646,11 +1646,24 @@ window.api.on('update:status', showUpdateStatus);
 $('s-checkupdate').addEventListener('click', async () => {
   $('s-updatestatus').textContent = 'Checking for updates...';
   // Save what is typed first, so the check uses it.
-  const saved = await window.api.saveSettings({ autoUpdate: $('s-autoupdate').checked, updateRepo: $('s-repo').value });
+  const saved = await window.api.saveSettings({ autoUpdate: $('s-autoupdate').checked, updateRepo: $('s-repo').value, updateToken: $('s-token').value });
   if (saved && saved.error) { $('s-updatestatus').textContent = saved.error; return; }
+  settings = saved; showTokenState();
   showUpdateStatus(await window.api.checkForUpdates());
 });
 $('s-installupdate').addEventListener('click', () => window.api.installUpdate());
+// The token itself never comes back from the main process: only whether one is saved.
+function showTokenState() {
+  $('s-token').value = '';
+  $('s-tokenhint').textContent = settings.hasUpdateToken
+    ? 'A token is saved. Leave blank to keep it.'
+    : 'Not needed for a public repository. For a private one: a GitHub fine-grained token with read-only Contents access to it.';
+  $('s-cleartoken').hidden = !settings.hasUpdateToken;
+}
+$('s-cleartoken').addEventListener('click', async () => {
+  const res = await window.api.saveSettings({ clearUpdateToken: true });
+  if (res && !res.error) { settings = res; showTokenState(); }
+});
 $('s-openmodels').addEventListener('click', () => window.api.openModelsFolder());
 
 function fillSettings() {
@@ -1666,6 +1679,7 @@ function fillSettings() {
   $('s-scale').value = settings.modelScale || 1;
   $('s-autoupdate').checked = settings.autoUpdate !== false;
   $('s-repo').value = settings.updateRepo || '';
+  showTokenState();
   $('s-version').textContent = 'Version ' + (settings.appVersion || '?') + ' - ' +
     (settings.updateMode === 'auto' ? 'updates download and install for you' : 'updates open the download page for you');
   showUpdateStatus(settings.updateStatus);
@@ -1712,6 +1726,7 @@ $('s-save').addEventListener('click', async () => {
     clickThrough: $('s-through').checked,
     autoUpdate: $('s-autoupdate').checked,
     updateRepo: $('s-repo').value,
+    updateToken: $('s-token').value,
     modelScale: Number($('s-scale').value) || 1,
     framing: $('s-framing').value,
     modelRotation: Number($('s-rot').value) || 0
@@ -1719,6 +1734,7 @@ $('s-save').addEventListener('click', async () => {
   if (res.error) { $('s-status').textContent = res.error; return; }
   settings = res;
   showProvider(editingProvider);
+  showTokenState();
   $('s-status').textContent = 'Saved.';
 });
 $('s-close').addEventListener('click', () => { panel.hidden = true; });

@@ -51,12 +51,12 @@ function compareVersions(a, b) {
   return 0;
 }
 
-// The newest published release of a public repository.
-async function latestFromGithub(slug, fetchFn, userAgent) {
+// The newest published release of a repository (a private one needs a token that can read it).
+async function latestFromGithub(slug, fetchFn, userAgent, token) {
   let res;
   try {
     res = await fetchFn(`https://api.github.com/repos/${slug}/releases/latest`, {
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': userAgent },
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': userAgent, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       signal: AbortSignal.timeout(15000)
     });
   } catch (err) {
@@ -64,8 +64,11 @@ async function latestFromGithub(slug, fetchFn, userAgent) {
     throw new UpdateError('Could not reach GitHub. Check your connection and try again.');
   }
   if (res.status === 404) {
-    throw new UpdateError(`No published release found in ${slug}. Check the name, make sure the repository is public, and that a release has been published (not left as a draft).`);
+    throw new UpdateError(token
+      ? `No published release found in ${slug}. Check the name, that your update token can read this repository, and that a release has been published (not left as a draft).`
+      : `No published release found in ${slug}. Check the name, and that a release has been published (not left as a draft). A private repository also needs an update token in Settings.`);
   }
+  if (res.status === 401) throw new UpdateError('GitHub did not accept your update token. It may have expired: make a new one and paste it in Settings.');
   if (res.status === 403 || res.status === 429) throw new UpdateError('GitHub is limiting requests right now. Try again in a little while.');
   if (!res.ok) throw new UpdateError(`GitHub answered with error ${res.status}.`);
   let j;
@@ -86,6 +89,7 @@ async function latestFromGithub(slug, fetchFn, userAgent) {
 
 function createUpdater(deps) {
   const { app, fetch: fetchFn, dialog, shell, getAutoUpdater, getSettings, patchSettings, notify, canSelfUpdate } = deps;
+  const getToken = deps.getToken || (async () => '');
   const log = deps.log || (() => {});
   const timers = deps.timers || { setTimeout, setInterval, clearTimeout, clearInterval };
   const USER_AGENT = 'DeskAssistant-Updater';
@@ -147,18 +151,21 @@ function createUpdater(deps) {
     au.on('error', (err) => setStatus('error', friendly(err)));
   }
 
-  async function checkWithInstaller(au, repo) {
+  async function checkWithInstaller(au, repo, token) {
     attach(au);
     au.autoDownload = false;            // always ask first
     au.autoInstallOnAppQuit = true;     // a downloaded update installs the next time she quits
     au.allowPrerelease = false;
     au.allowDowngrade = false;
-    au.setFeedURL({ provider: 'github', owner: repo.owner, repo: repo.repo });
+    // With a token, the update and its download are fetched through GitHub's API, signed in (private repositories).
+    au.setFeedURL(token
+      ? { provider: 'github', owner: repo.owner, repo: repo.repo, private: true, token }
+      : { provider: 'github', owner: repo.owner, repo: repo.repo });
     await au.checkForUpdates();         // the outcome arrives through the events above
   }
 
-  async function checkAndNotify(repo) {
-    const info = await latestFromGithub(repo.slug, fetchFn, USER_AGENT);
+  async function checkAndNotify(repo, token) {
+    const info = await latestFromGithub(repo.slug, fetchFn, USER_AGENT, token);
     const cmp = compareVersions(info.version, app.getVersion());
     if (cmp === null) throw new UpdateError(`Could not compare version "${info.tag}" with ${app.getVersion()}.`);
     if (cmp <= 0) {
@@ -190,8 +197,9 @@ function createUpdater(deps) {
     setStatus('checking', 'Checking for updates...');
     try {
       const au = installable();
-      if (au) await checkWithInstaller(au, repo);
-      else await checkAndNotify(repo);
+      const token = await getToken();
+      if (au) await checkWithInstaller(au, repo, token);
+      else await checkAndNotify(repo, token);
     } catch (err) {
       setStatus('error', friendly(err));
       if (opts.dialogs) await say('Could not check for updates', friendly(err), 'warning');

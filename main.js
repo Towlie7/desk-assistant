@@ -7,9 +7,17 @@ const sdk = require('@anthropic-ai/sdk');
 const Anthropic = sdk.default || sdk.Anthropic || sdk;
 const { createUpdater, parseRepo } = require('./updater');
 
-// Where releases are published (build.publish in package.json, which ships inside every build).
-// Used as the update repository unless she is given another one in Settings.
+// Where releases are published. Used as the update repository unless she is given another one in Settings.
+// An installed build names it in resources/app-update.yml (written by electron-builder from build.publish, so the
+// private build names the private repository); running from source, it comes from build.publish in package.json.
 const DEFAULT_UPDATE_REPO = (() => {
+  try {
+    const yml = fs.readFileSync(path.join(process.resourcesPath, 'app-update.yml'), 'utf8');
+    const owner = (yml.match(/^owner:\s*['"]?([^'"\r\n]+)/m) || [])[1];
+    const name = (yml.match(/^repo:\s*['"]?([^'"\r\n]+)/m) || [])[1];
+    const repo = owner && name ? parseRepo(`${owner.trim()}/${name.trim()}`) : null;
+    if (repo) return repo.slug;
+  } catch { /* not an installed build */ }
   try {
     const gh = (require('./package.json').build.publish || []).find(p => p.provider === 'github');
     const repo = gh && gh.owner !== 'YOUR_GITHUB_NAME' ? parseRepo(`${gh.owner}/${gh.repo}`) : null;
@@ -59,6 +67,7 @@ const DEFAULTS = {
   idleGestures: true,
   autoUpdate: true,     // check GitHub for new versions in the background
   updateRepo: DEFAULT_UPDATE_REPO,   // where new versions are published, as owner/name
+  updateTokenEnc: '',   // a read-only GitHub token for a private update repository, encrypted like the API keys
   skippedVersion: '',   // a version she was told to stop mentioning
   framing: 'full',      // 'full' or 'upper'
   modelRotation: 0      // degrees, fixes a model that faces the wrong way
@@ -95,6 +104,8 @@ function loadSettings() {
   if (!settings.providers[settings.provider]) settings.provider = 'claude';
   // Older copies saved an empty repository; a blank one means "use the default".
   if (!settings.updateRepo) settings.updateRepo = DEFAULT_UPDATE_REPO;
+  // Moving from the public build to the private one: follow the private repository from now on.
+  if (DEFAULT_UPDATE_REPO && settings.updateRepo + '-private' === DEFAULT_UPDATE_REPO) settings.updateRepo = DEFAULT_UPDATE_REPO;
 }
 
 function saveSettings() {
@@ -122,6 +133,15 @@ async function getApiKey(id) {
   return id === 'claude' ? (process.env.ANTHROPIC_API_KEY || '') : '';
 }
 
+// The token for a private update repository, or '' when there is none.
+async function getUpdateToken() {
+  if (!settings.updateTokenEnc) return '';
+  try {
+    const r = await safeStorage.decryptStringAsync(Buffer.from(settings.updateTokenEnc, 'base64'));
+    return (r && r.result) || '';
+  } catch { return ''; }
+}
+
 // What the renderer is allowed to see: never the keys themselves.
 function publicSettings() {
   const providers = {};
@@ -134,10 +154,11 @@ function publicSettings() {
       hasKey: !!p.keyEnc || (id === 'claude' && !!process.env.ANTHROPIC_API_KEY)
     };
   }
-  const { providers: _omit, ...rest } = settings;
+  const { providers: _omit, updateTokenEnc, ...rest } = settings;
   return {
     ...rest,
     providers,
+    hasUpdateToken: !!updateTokenEnc,
     effectiveScale: scaleFactor(),
     maxScale: maxScaleFor(currentDisplay()),
     appVersion: app.getVersion(),
@@ -336,7 +357,8 @@ function createWindow() {
 }
 
 // Her models live in a folder in your user data (not inside the program), so updating the program never
-// touches them and a build of the program never contains them.
+// touches them. The public build contains none; the private build (npm run release:private) also carries the
+// project's models folder, used for anything this folder does not have.
 const userModelsDir = () => path.join(app.getPath('userData'), 'models');
 
 // Maps an app:// URL to a file inside the project, or inside the models folder in your user data
@@ -404,6 +426,7 @@ if (gotLock) {
       canSelfUpdate: () => app.isPackaged && !process.env.PORTABLE_EXECUTABLE_FILE,
       getAutoUpdater: () => require('electron-updater').autoUpdater,
       getSettings: () => settings,
+      getToken: getUpdateToken,
       patchSettings: (patch) => { Object.assign(settings, patch); saveSettings(); },
       notify: (s) => { if (win && !win.isDestroyed()) win.webContents.send('update:status', s); },
       log: (...a) => console.log('[update]', ...a)
@@ -447,6 +470,13 @@ ipcMain.handle('settings:save', async (_e, patch) => {
     const repo = raw ? parseRepo(raw) : null;
     if (raw && !repo) return { error: 'Enter the update repository as owner/name, for example yourname/desk-assistant.' };
     settings.updateRepo = repo ? repo.slug : DEFAULT_UPDATE_REPO;   // clearing the box restores the default
+  }
+  if (patch && patch.clearUpdateToken === true) settings.updateTokenEnc = '';
+  if (patch && typeof patch.updateToken === 'string' && patch.updateToken.trim()) {
+    const token = patch.updateToken.trim();
+    if (!/^[A-Za-z0-9_]{20,255}$/.test(token)) return { error: 'That does not look like a GitHub token. Paste the whole token, starting with github_pat_.' };
+    if (!(await safeStorage.isAsyncEncryptionAvailable())) return { error: 'Secure storage is not available on this system.' };
+    settings.updateTokenEnc = (await safeStorage.encryptStringAsync(token)).toString('base64');
   }
   if (providerConfig && settings.providers[providerConfig.id]) {
     const p = settings.providers[providerConfig.id];

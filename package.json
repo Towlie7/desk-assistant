@@ -1,6 +1,6 @@
 {
   "name": "desk-assistant",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "private": true,
   "description": "Animated 3D desktop assistant powered by Claude, Gemini and other AI services",
   "main": "main.js",
@@ -8,7 +8,8 @@
     "start": "electron .",
     "dist": "electron-builder --win nsis",
     "dist:portable": "electron-builder --win portable",
-    "release": "node scripts/release.js"
+    "release": "node scripts/release.js",
+    "release:private": "node scripts/release.js --private"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",
