@@ -1649,6 +1649,7 @@ $('s-checkupdate').addEventListener('click', async () => {
   const saved = await window.api.saveSettings({ autoUpdate: $('s-autoupdate').checked, updateRepo: $('s-repo').value, updateToken: $('s-token').value });
   if (saved && saved.error) { $('s-updatestatus').textContent = saved.error; return; }
   settings = saved; showTokenState();
+  $('s-repo').value = settings.updateRepo || '';
   showUpdateStatus(await window.api.checkForUpdates());
 });
 $('s-installupdate').addEventListener('click', () => window.api.installUpdate());
@@ -1657,7 +1658,8 @@ function showTokenState() {
   $('s-token').value = '';
   $('s-tokenhint').textContent = settings.hasUpdateToken
     ? 'A token is saved. Leave blank to keep it.'
-    : 'Not needed for a public repository. For a private one: a GitHub fine-grained token with read-only Contents access to it.';
+    : 'Not needed for a public repository. For a private one: a GitHub fine-grained token with read-only Contents access to it. ' +
+      'Saving one while the repository above is the official one switches it to the matching -private repository.';
   $('s-cleartoken').hidden = !settings.hasUpdateToken;
 }
 $('s-cleartoken').addEventListener('click', async () => {
@@ -1735,6 +1737,7 @@ $('s-save').addEventListener('click', async () => {
   settings = res;
   showProvider(editingProvider);
   showTokenState();
+  $('s-repo').value = settings.updateRepo || '';
   $('s-status').textContent = 'Saved.';
 });
 $('s-close').addEventListener('click', () => { panel.hidden = true; });

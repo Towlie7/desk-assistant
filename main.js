@@ -477,6 +477,12 @@ ipcMain.handle('settings:save', async (_e, patch) => {
     if (!/^[A-Za-z0-9_]{20,255}$/.test(token)) return { error: 'That does not look like a GitHub token. Paste the whole token, starting with github_pat_.' };
     if (!(await safeStorage.isAsyncEncryptionAvailable())) return { error: 'Secure storage is not available on this system.' };
     settings.updateTokenEnc = (await safeStorage.encryptStringAsync(token)).toString('base64');
+    // A token on the public build means "update from my private build": its repository is the default one plus
+    // -private (see npm run release:private). Without a token nothing changes, so other copies keep the public one.
+    if (settings.updateRepo === DEFAULT_UPDATE_REPO && !/-private$/i.test(DEFAULT_UPDATE_REPO)) {
+      const priv = parseRepo(DEFAULT_UPDATE_REPO + '-private');
+      if (priv) settings.updateRepo = priv.slug;
+    }
   }
   if (providerConfig && settings.providers[providerConfig.id]) {
     const p = settings.providers[providerConfig.id];
