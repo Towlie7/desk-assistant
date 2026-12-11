@@ -1153,7 +1153,7 @@ ipcMain.on('menu:show', () => {
     pushSettings();
   };
   const gestures = [
-    ['Hands on hips', 'hips'], ['Hands behind back', 'back'], ['Hands in front (fidget)', 'front'],
+    ['Hands on hips', 'hips'], ['Hands behind back', 'back'], ['Hands in front (fidget)', 'front'], ['Hand to chin (thinking)', 'chin'],
     ['Brush hair back', 'hair'], ['Swing arms', 'armswing'], ['Pace (hands behind back)', 'pace'], ['Drink a can', 'drink'],
     ['Look over the Divergence Meter', 'inspect'], ['Tap foot', 'tap'],
     ['Swing leg', 'legswing'], ['Stop gestures', 'reset']

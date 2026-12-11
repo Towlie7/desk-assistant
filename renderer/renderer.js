@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as VRMNS from '@pixiv/three-vrm';
 import { HAIR_TUNE, COAT_PAD, HIPS_HAND_PAD, SWING_BEAT, HAIR_PUSH, HAIR_PUSH_RANGE, HAND_PHYSICS,
   PACE_RANGE, PACE_HIP_SWING, PACE_STEP_RATE, LIVELINESS, DRINK_EVERY, DRINK_TUNE, CAN_LOOK, GRIP_CURL, MAX_FPS,
-  INSPECT_EVERY, METER_TUNE } from './tuning.js';
+  INSPECT_EVERY, METER_TUNE, CHIN_TUNE } from './tuning.js';
 import { ClipPlayer, clipName } from './clips.js';
 import { ArmKeepOut } from './keepout.js';
 import * as chrome from './chrome.js';
@@ -17,6 +17,7 @@ import { createSectionSpeaker } from './mood/speaker.js';
 import { createMoodDirector, holdAfterReading, HOLD_AFTER_SPEECH } from './mood/director.js';
 import { faceValues, faceBlush, registerMoodExpressions } from './mood/faces.js';
 import { createBlush } from './mood/blush.js';
+import { MOOD_BODY, moodPosture, headMove } from './mood/body.js';
 const { VRMLoaderPlugin, VRMUtils } = VRMNS;
 
 const $ = (id) => document.getElementById(id);
@@ -557,7 +558,7 @@ function setupGestures() {
       return res;
     };
 
-    const poses = { rest: {}, hips: {}, back: {}, front: {}, hairA: {}, hairB: {}, hairC: {}, drinkPocket: {}, drinkHold: {}, drinkSipA: {}, drinkSipB: {} };
+    const poses = { rest: {}, hips: {}, back: {}, front: {}, chin: {}, chinHold: {}, hairA: {}, hairB: {}, hairC: {}, drinkPocket: {}, drinkHold: {}, drinkSipA: {}, drinkSipB: {} };
     const restMiss = {};
     const report = [];
     for (const side of ['left', 'right']) {
@@ -601,6 +602,15 @@ function setupGestures() {
           elbowMin: 0.2, elbowDrop: 0.9, wrist: true, orient: backOrient, shrug: -0.03   // shoulders drawn down and back
         }],
         front: [at(hipsP, 0.085, torso * 0.65, rdF + 0.07), { minElbowOut: halfSh * 0.95, shrug: 0.02 }],
+        // Thinking: one hand at her chin, fingers curled under it, the elbow resting on the other forearm,
+        // which lies across her waist (chinHold).
+        chin: [at(headP, 0.0, CHIN_TUNE.up, CHIN_TUNE.forward), {
+          wrist: true, elbowMin: 1.7, headKeepOut: false, handWeight: 1, minElbowOut: halfSh * 0.35, maxElbowOut: halfSh * 1.0,
+          orient: { dir: U.clone().multiplyScalar(0.9).addScaledVector(out, -0.3).addScaledVector(F, -0.1).normalize(),
+            palm: F.clone().negate().addScaledVector(out, -0.35).normalize() }, shrug: 0.06 }],
+        chinHold: [at(hipsP, -halfSh * 0.55, torso * 0.62, rdF + 0.05), {
+          minElbowOut: halfSh * 0.9, maxElbowOut: halfSh * 1.25, elbowMin: 1.5, wrist: true,
+          orient: { dir: out.clone().negate().addScaledVector(U, 0.1).normalize(), palm: U.clone().negate().addScaledVector(F, -0.5).normalize() } }],
         hairA: [hairAT, { ...hairBase, orient: mk(-0.3, 0.8, -0.5, -0.7) }],  // fingers up, palm turned back toward the hair
         hairC: [hairCT, { ...hairBase, orient: mk(-0.5, 0.6, -1, 0) }],
         hairB: [hairBT, { ...hairBase, orient: mk(-0.8, 0.4, -1, 0) }]        // fingers back, palm on the head
@@ -1219,10 +1229,17 @@ const mood = createMoodDirector();
 let moodWeights = {};
 let moodFaceNames = new Set();   // expressions her model has, incl. the VRoid brow/eye/mouth shapes
 const moodFaceUsed = new Set();  // expressions the face code has set, so a faded mood is reset to 0
-let blush = null;                // drawn blush (mood/blush.js), when her face can have one
+let moodGazeSide = 1;            // which side she looks away to
+const _moodGaze = new THREE.Vector3();
+let blush = null;               // drawn blush (mood/blush.js), when her face can have one
 let exprAlias = {};              // lower-case name -> the model's own spelling
 function setMood(name, t = clock.elapsedTime) {
+  if (name === mood.current) { mood.set(name, t); return; }   // keeps it (cancels a pending release)
   mood.set(name, t);
+  const b = MOOD_BODY[name] || {};
+  if (b.head) moodHead = { kind: b.head, t0: t };
+  moodGazeSide = Math.random() < 0.5 ? -1 : 1;
+  strikeMoodGesture(t);
 }
 // Read-only peek for testing over the DevTools protocol (see CLAUDE.md "Testing").
 window.__makise = { get mood() { return mood.current; }, get weights() { return { ...moodWeights }; }, get state() { return state; }, get vrm() { return vrm; },
@@ -1256,6 +1273,8 @@ function postureTarget(t) {
       break;
     }
   }
+  const m = moodPosture(moodWeights);     // her mood: chin up when smug, head down when sad...
+  for (const k of Object.keys(o)) o[k] += m[k];
   return o;
 }
 
@@ -1372,13 +1391,46 @@ function updatePace(dt, t) {
 }
 // </pace>
 
+// Mood gestures (mood/body.js): when her mood changes she strikes its gesture once, for that gesture's
+// usual length, then her arms relax while her face and posture keep the mood. A long mood strikes again
+// now and then. Only with "Idle animations" on; a gesture started by hand, a clip she was asked to play,
+// or a can or meter in her hands is never interrupted. A channel belongs to a mood while ch.mood === ch.t0.
+const MOOD_GESTURE_LENGTH = { hips: 7, back: 8, front: 7, hair: 4.4, armswing: 5, chin: 7, tap: 4.5 };
+let moodStrikeAt = Infinity, moodHead = null;
+const moodOwns = (ch) => ch.mood === ch.t0;
+function strikeMoodGesture(t) {
+  moodStrikeAt = Infinity;
+  const b = MOOD_BODY[mood.current] || {};
+  if (!vrm || !gestureData.ready || settings.idleGestures === false) return;
+  let len = 0;
+  // The last mood's gesture ends with it: a mood without one relaxes her arms (or leg).
+  for (const [ch, key] of [[armCh, 'arm'], [legCh, 'leg']]) {
+    if (moodOwns(ch) && ch.name !== b[key]) { ch.mood = null; ch.name = 'none'; ch.until = t + 3; }
+  }
+  const armBusy = armCh.manual || ['drink', 'inspect'].includes(armCh.name);
+  if (b.arm && !armBusy && (b.arm !== 'chin' || gestureData.poses.chin.left)) {
+    len = MOOD_GESTURE_LENGTH[b.arm];
+    Object.assign(armCh, { name: b.arm, t0: t, mood: t, until: t + len, side: Math.random() < 0.5 ? 'left' : 'right' });
+  }
+  if (b.leg && !legCh.manual && !['pace', 'clip'].includes(armCh.name)) {
+    len = Math.max(len, MOOD_GESTURE_LENGTH[b.leg]);
+    Object.assign(legCh, { name: b.leg, t0: t, mood: t, until: t + MOOD_GESTURE_LENGTH[b.leg], side: Math.random() < 0.5 ? 'left' : 'right' });
+  }
+  if (len) moodStrikeAt = t + len + between(8, 12);
+}
+
 function runGestures(t) {
   if (!gestureData.ready) { armCh.name = 'none'; legCh.name = 'none'; return; }
-  const auto = settings.idleGestures !== false && state === 'idle';
+  const auto = settings.idleGestures !== false && state === 'idle' && mood.current === 'neutral';
+  if (mood.current !== 'neutral' && t > moodStrikeAt) strikeMoodGesture(t);
   if (armCh.name === 'pace' || armCh.name === 'clip') { legCh.name = 'none'; legCh.manual = false; legCh.until = Math.max(legCh.until, t + 3); }
   for (const [ch, pick] of [[armCh, pickArm], [legCh, pickLeg]]) {
     if (ch.manual) {
       if (t > ch.until) { ch.manual = false; ch.name = 'none'; ch.until = t + 4; }
+      continue;
+    }
+    if (moodOwns(ch)) {     // a mood gesture: plays out, then relaxes (stopped at once if idle animations go off)
+      if (t > ch.until || settings.idleGestures === false) { ch.mood = null; ch.name = 'none'; ch.until = t + 3; }
       continue;
     }
     if (!auto) { ch.name = 'none'; ch.until = Math.max(ch.until, t + 3); continue; }
@@ -1397,7 +1449,7 @@ function playGesture(name) {
     console.warn('[can] no can is ready, so there is nothing to drink from');
   } else if (name === 'inspect' && !meterRoot) {
     console.warn('[meter] no Divergence Meter is ready (put divergence_meter.glb in models/props)');
-  } else if (['hips', 'back', 'front', 'hair', 'armswing', 'pace', 'drink', 'inspect'].includes(name)) {
+  } else if (['hips', 'back', 'front', 'chin', 'hair', 'armswing', 'pace', 'drink', 'inspect'].includes(name)) {
     const len = name === 'hair' ? 4.4 : name === 'drink' ? DRINK_LENGTH + 0.2 : name === 'inspect' ? INSPECT_LENGTH + 0.2 : 10;
     Object.assign(armCh, { name, t0: t, side, manual: true, until: t + len });
     if (name === 'pace') startPace(t);
@@ -1454,6 +1506,12 @@ function armTarget(side, t) {
       const p = { ...NEUTRAL, ...P.front[side], curl: 1 };
       p.twist += Math.sin(t * 1.3 + ph) * 0.08;
       p.elbow += Math.sin(t * 1.7 + ph) * 0.05;
+      return p;
+    }
+    case 'chin': {   // thinking: hand to chin, the other arm across her waist; a slow tap of the fingers
+      if (side !== armCh.side) return { ...NEUTRAL, ...P.chinHold[side], curl: 0.9 };
+      const p = { ...NEUTRAL, ...P.chin[side], curl: 1.25 + 0.12 * Math.sin(t * 2.2) };
+      p.wx += 0.03 * Math.sin(t * 0.9);
       return p;
     }
     case 'drink':
@@ -1604,6 +1662,7 @@ function frame(now = 0) {
     const postHY = springStep(posture.headY, pt.headY, dt, 3.5, 0.85);
     mouthAmp += ((talking ? 1 : 0) - mouthAmp) * (1 - Math.exp(-dt * 14));   // eases into and out of speaking
     const nod = mouthAmp * wobble(t * 2.3, 40) * 0.05;
+    const hm = moodHead ? headMove(moodHead.kind, t - moodHead.t0) : { x: 0, y: 0, z: 0 };   // a shake, nod or tilt
 
     // Torso: breathing plus a gentle weight shift, so she is never perfectly symmetrical.
     const { hips, spine, chest, neck, head } = bones;
@@ -1667,10 +1726,17 @@ function frame(now = 0) {
     if (neck) neck.rotation.set(-look.y * 0.1 * lw + wobble(t * 0.9, 11) * 0.015, look.x * 0.15 * lw, wobble(t * 0.8, 12) * 0.012);
     if (head) {
       head.rotation.set(
-        -look.y * 0.15 * lw - 0.12 * paceW + drinkHead + inspHead + postHX + wobble(t * 0.9, 1) * 0.025 + nod + 0.02 * paceAmpW * Math.sin(2 * pace.phase),   // dips a little while pacing
-        look.x * 0.25 * lw + postHY + wobble(t * 0.8, 2) * 0.04 - drinkTurn * DRINK_TUNE.headTurn + inspTurn * 0.18,   // turns towards her right to drink
-        wobble(t * 0.7, 3) * 0.03 + (state === 'thinking' ? 0.08 : 0) + sway * 0.08 + postHZ - drinkTilt * DRINK_TUNE.headTilt + inspTilt * METER_TUNE.headTilt // head tilts with the sway; towards her right shoulder to drink
+        -look.y * 0.15 * lw - 0.12 * paceW + drinkHead + inspHead + postHX + hm.x + wobble(t * 0.9, 1) * 0.025 + nod + 0.02 * paceAmpW * Math.sin(2 * pace.phase),   // dips a little while pacing
+        look.x * 0.25 * lw + postHY + hm.y + wobble(t * 0.8, 2) * 0.04 - drinkTurn * DRINK_TUNE.headTurn + inspTurn * 0.18,   // turns towards her right to drink
+        wobble(t * 0.7, 3) * 0.03 + (state === 'thinking' ? 0.08 : 0) + sway * 0.08 + postHZ + hm.z - drinkTilt * DRINK_TUNE.headTilt + inspTilt * METER_TUNE.headTilt // head tilts with the sway; towards her right shoulder to drink
       );
+    }
+
+    // Shoulders up when surprised: a quick lift as the mood arrives, settling to a little.
+    let moodShrug = 0;
+    for (const [m, w] of Object.entries(moodWeights)) {
+      const amt = (MOOD_BODY[m] && MOOD_BODY[m].shrug) || 0;
+      if (amt) moodShrug += w * amt * 0.14 * (0.4 + 0.6 * Math.exp(-2 * Math.max(0, t - mood.changedAt)));
     }
 
     // Arms: smoothly follow whichever gesture is playing (or the relaxed neutral pose),
@@ -1689,7 +1755,7 @@ function frame(now = 0) {
       const tgt = armTarget(side, t);
       const quick = armCh.name === 'hair' ? 2.2 : armCh.name === 'armswing' ? 3 : armCh.name === 'drink' || armCh.name === 'inspect' ? 2 : 1;   // keyframed gestures chase faster
       for (const key of PKEYS) cur[key] = springStep(sp[key], tgt[key] ?? cur[key], dt, ARM_OMEGA[key] * quick, ARM_DAMPING);
-      if (sh) sh.rotation.z = (gestureData.shrugSign[side] || -s) * (cur.shrug + (0.5 + 0.5 * breath) * 0.012);   // lifts with the arm, and a little on each breath in
+      if (sh) sh.rotation.z = (gestureData.shrugSign[side] || -s) * (cur.shrug + moodShrug + (0.5 + 0.5 * breath) * 0.012);   // lifts with the arm, and a little on each breath in
       if (up) up.rotation.set(cur.fwd + wobble(t * 0.8, 13 + sd) * 0.02, cur.twist, s * cur.lower + s * (Math.sin(breathPhase + ph) * 0.012 + shift * 0.01 + wobble(t * 0.7, 15 + sd) * 0.015));
       if (lo) lo.rotation.set(0, es * (cur.elbow + wobble(t * 0.9, 16 + sd) * 0.03), 0);
       const hd = bones[side + 'Hand'];
@@ -1707,6 +1773,12 @@ function frame(now = 0) {
       0.8 - eye.y * 0.9 * lw - 0.12 * paceW,
       3 * (1 - paceW * Math.abs(faceX))
     );
+    // A mood can steer her eyes: away (flustered, to the side and down) or up (thinking).
+    for (const [m, w] of Object.entries(moodWeights)) {
+      const g = MOOD_BODY[m] && MOOD_BODY[m].gaze;
+      if (g === 'away') gaze.position.add(_moodGaze.set(1.4 * moodGazeSide, -0.5, 0).multiplyScalar(w));
+      if (g === 'up') gaze.position.add(_moodGaze.set(0.7 * moodGazeSide, 0.9, 0).multiplyScalar(w));
+    }
     if (meterRoot && inspW > 0.01) {          // her eyes on the meter while she holds it
       gaze.position.lerp(meterRoot.getWorldPosition(_meterPos), Math.min(1, inspW * meterVis));
     }
