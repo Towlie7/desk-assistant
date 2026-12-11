@@ -9,7 +9,8 @@
     "dist": "electron-builder --win nsis",
     "dist:portable": "electron-builder --win portable",
     "release": "node scripts/release.js",
-    "release:private": "node scripts/release.js --private"
+    "release:private": "node scripts/release.js --private",
+    "test": "node --test test/"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",
