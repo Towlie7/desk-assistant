@@ -15,7 +15,8 @@ import { parseReply, createTagStripper } from './mood/tags.js';
 import { guessMood } from './mood/guess.js';
 import { createSectionSpeaker } from './mood/speaker.js';
 import { createMoodDirector, holdAfterReading, HOLD_AFTER_SPEECH } from './mood/director.js';
-import { faceValues, registerMoodExpressions } from './mood/faces.js';
+import { faceValues, faceBlush, registerMoodExpressions } from './mood/faces.js';
+import { createBlush } from './mood/blush.js';
 const { VRMLoaderPlugin, VRMUtils } = VRMNS;
 
 const $ = (id) => document.getElementById(id);
@@ -114,6 +115,7 @@ function setupModel(root, gltfClips) {
   if (vrm) {
     for (const b of VRMNS.VRMHumanBoneList) bones[b] = vrm.humanoid.getNormalizedBoneNode(b);   // looked up once, used every frame
     relaxPose(); setupLegs(); setupGestures(); setupHandColliders(); setupHairPush(); setupProp(); setupMeter(); if (vrm.lookAt) vrm.lookAt.target = gaze;
+    blush = moodFaceNames.has('Fcl_EYE_Close') ? createBlush(vrm) : null;   // VRoid faces only: placed for their proportions
     clips = new ClipPlayer(vrm);
     keepOut = new ArmKeepOut(vrm);
     refreshClips();
@@ -1217,6 +1219,7 @@ const mood = createMoodDirector();
 let moodWeights = {};
 let moodFaceNames = new Set();   // expressions her model has, incl. the VRoid brow/eye/mouth shapes
 const moodFaceUsed = new Set();  // expressions the face code has set, so a faded mood is reset to 0
+let blush = null;                // drawn blush (mood/blush.js), when her face can have one
 let exprAlias = {};              // lower-case name -> the model's own spelling
 function setMood(name, t = clock.elapsedTime) {
   mood.set(name, t);
@@ -1740,6 +1743,7 @@ function frame(now = 0) {
       for (const [k, v] of Object.entries(faceValues(moodWeights, { mouthAmp, has: moodFaceNames }))) face[k] = (face[k] || 0) + v;
       for (const k of moodFaceUsed) if (!(k in face)) face[k] = 0;   // a mood that has faded leaves nothing behind
       for (const [k, v] of Object.entries(face)) { em.setValue(exprAlias[k.toLowerCase()] || k, Math.min(1, v)); moodFaceUsed.add(k); }
+      if (blush) blush.set(faceBlush(moodWeights));
     }
     if (clips) {
       if (armCh.name !== 'clip' && clips.target > 0) clips.stop();   // a gesture or reply took over: blend back out
