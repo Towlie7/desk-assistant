@@ -164,12 +164,16 @@ Other settings (personality prompt, framing, turning the model around) are in th
                        or npm run release:private for the build with your models, to the private repository)
     scripts/make-sample-clip.js  Writes a sample wave clip to models/animations
     models/            Her model, when running from source (installed copies use a folder in your user data)
+    build/             App icon, installer artwork and extra installer pages (installer.nsh)
 
 ## Build an .exe
 
     npm run dist
 
-This makes an installer in the `dist` folder (`Desk Assistant Setup x.y.z.exe`). Installed copies can update
+This makes an installer in the `dist` folder (`Desk Assistant Setup x.y.z.exe`). It walks you through: a welcome
+page, who to install for and where, then a finish page with **Start Desk Assistant now** and **Create a desktop
+shortcut** (both ticked; untick either). Uninstalling removes the shortcut too. Updates install silently and leave
+your shortcuts as they are. The icon and installer art are in `build/`. Installed copies can update
 themselves (see below). For a single portable `.exe` that cannot update itself, run `npm run dist:portable`.
 If the build complains about symbolic links, turn on Windows Developer Mode and run it again. Windows
 SmartScreen may warn about an unsigned app: click **More info**, then **Run anyway**.
