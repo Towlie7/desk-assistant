@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { parseMemoryTags, createMemoryStripper, allowedOps, MEMORY_TAGS } = require('../memory/tags.js');
+const { parseMemoryTags, allowedOps, MEMORY_TAGS } = require('../memory/tags.js');
+const { createHiddenTagStripper: createMemoryStripper } = require('../tools/tags.js');
 
 test('add parsed, mood tags kept', () => {
   const r = parseMemoryTags('[happy] Noted. [remember: Name is Sam]');

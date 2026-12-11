@@ -9,7 +9,8 @@ const { createUpdater, parseRepo } = require('./updater');
 const { VOICE_DEFAULTS, sanitizeVoiceSettings } = require('./voice/settings');
 const { MOOD_NAMES, buildSystemText, stripMoodTags } = require('./mood/prompt');
 const { createMemoryStore } = require('./memory/store');
-const { parseMemoryTags, createMemoryStripper, allowedOps } = require('./memory/tags');
+const { parseMemoryTags, allowedOps } = require('./memory/tags');
+const { parseToolTags, createHiddenTagStripper } = require('./tools/tags');
 const { searchSessions } = require('./memory/search');
 const { memorySection, recallSection, factsWithinBudget, claudeSystemBlocks } = require('./memory/prompt');
 const { createVoiceInstaller, silentWav, hasNvidiaGpu } = require('./voice/installer');
@@ -1165,7 +1166,7 @@ ipcMain.handle('chat:send', async (e, text) => {
     pushed = true;
     // One request; memory tags never reach the page.
     const ask = async (system, extra) => {
-      const strip = createMemoryStripper();
+      const strip = createHiddenTagStripper();
       const send = (t) => { if (t && epoch === chatEpoch) e.sender.send('chat:delta', t); };
       const onDelta = (t) => send(strip.push(t));
       const raw = id === 'claude'

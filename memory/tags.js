@@ -4,7 +4,7 @@
 //   [forget f12]            remove fact f12
 //   [recall: WORDS]         look in past conversations (optionally "| YYYY-MM-DD..YYYY-MM-DD"); only
 //                           counts at the very start of a reply, before any visible text
-// They are removed here, in the main process, so the page only ever sees mood tags.
+// They are removed in the main process (tools/tags.js), so the page only ever sees mood tags.
 
 const MEMORY_TAGS = ['remember', 'forget', 'recall'];
 
@@ -69,43 +69,7 @@ function couldBeMemoryTag(s) {
   });
 }
 
-// Removes memory tags from a streamed reply. Nothing is released until the reply has visible text,
-// so an opening [recall: ...] never reaches the page; a trailing "[..." that could still become a
-// memory tag is held until it is clearly one or clearly not.
-function createMemoryStripper() {
-  let buf = '', started = false, recalled = false;
+// The stripper that removes these tags from a streamed reply is in tools/tags.js (createHiddenTagStripper),
+// which removes memory and tool tags together.
 
-  function push(delta) {
-    if (recalled) return '';             // this reply is only a lookup: the answer comes in the next request
-    buf += String(delta);
-    if (!started && parseMemoryTags(buf).recall) {
-      recalled = true;
-      buf = '';
-      return '';
-    }
-    buf = buf.replace(TAG, '');
-    if (!started) {
-      if (!hasVisible(buf)) return '';
-      started = true;
-    }
-    // Hold from the first "[" that could still grow into a memory tag (a fact may contain "[" itself).
-    let cut = buf.length;
-    for (let i = buf.indexOf('['); i >= 0; i = buf.indexOf('[', i + 1)) {
-      if (buf.indexOf(']', i) < 0 && couldBeMemoryTag(buf.slice(i))) { cut = i; break; }
-    }
-    const out = buf.slice(0, cut);
-    buf = buf.slice(cut);
-    return out;
-  }
-
-  function end() {
-    if (recalled) return '';
-    const out = buf.replace(TAG, '');
-    buf = '';
-    return out;
-  }
-
-  return { push, end };
-}
-
-module.exports = { MEMORY_TAGS, MAX_FACT, parseMemoryTags, createMemoryStripper, allowedOps };
+module.exports = { MEMORY_TAGS, MAX_FACT, TAG, hasVisible, couldBeMemoryTag, parseMemoryTags, allowedOps };
