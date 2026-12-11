@@ -17,6 +17,7 @@
     $('pages').scrollTop = 0;
     try { localStorage.setItem('settingsPage', page.dataset.page); } catch { /* not important */ }
     if (page.dataset.page === 'memory') fillMemory();
+    if (page.dataset.page === 'tools') fillPending();
   }
   tabs.forEach((t) => t.addEventListener('click', () => showPage(t.dataset.page)));
   // Up and down arrows move between sections, like a list.
@@ -342,6 +343,7 @@
     $('s-memauto').checked = settings.memoryAuto !== false;
     $('s-memkeep').checked = settings.memoryKeepSessions !== false;
     $('s-through').checked = settings.clickThrough !== false;
+    fillTools();
     $('s-scale').value = settings.modelScale || 1;
     for (const r of document.querySelectorAll('input[name=framing]')) r.checked = r.value === settings.framing;
     for (const r of document.querySelectorAll('input[name=theme]')) r.checked = r.value === settings.theme;
@@ -448,6 +450,70 @@
   $('m-open').addEventListener('click', () => window.api.memoryOpen());
   $('m-clear').addEventListener('click', async () => { if (await window.api.memoryClear()) { $('m-view').hidden = true; fillMemory(); } });
 
+  // ---------------------------------------------------------------- tools
+  const TOOL_ROWS = [
+    ['timers', 'Timers and reminders', 'She sets them when you ask; they go off even after a restart.'],
+    ['weather', 'Weather', 'Now and the next days, for your city or one you name.'],
+    ['openSite', 'Open websites', 'In your browser. Web addresses only.'],
+    ['openApp', 'Open apps', 'Only apps in your Start menu, by name.'],
+    ['openFile', 'Open files and folders', 'Files that exist; never programs or scripts.'],
+    ['clipboardRead', 'Read the clipboard', 'The text is sent to your AI service.'],
+    ['clipboardSet', 'Set the clipboard', 'She copies text for you.'],
+    ['screen', 'Look at the screen', 'A screenshot of the monitor your mouse is on, sent to your AI service.']
+  ];
+  function buildModes() {
+    const box = $('t-modes');
+    if (box.childElementCount) return;
+    for (const [id, name, hint] of TOOL_ROWS) {
+      const row = el('div', 'switchrow toolrow');
+      const text = el('span');
+      text.append(el('b', null, name), el('small', null, hint));
+      const seg = el('div', 'seg');
+      seg.setAttribute('role', 'radiogroup');
+      seg.setAttribute('aria-label', name);
+      for (const [v, label] of [['always', 'Always'], ['ask', 'Ask'], ['never', 'Never']]) {
+        const l = el('label');
+        const r = el('input');
+        r.type = 'radio'; r.name = 'tool-' + id; r.value = v;
+        l.append(r, el('span', null, label));
+        seg.append(l);
+      }
+      row.append(text, seg);
+      box.append(row);
+    }
+  }
+  function fillTools() {
+    buildModes();
+    const modes = settings.toolModes || {};
+    for (const [id] of TOOL_ROWS) {
+      for (const r of document.querySelectorAll(`input[name=tool-${id}]`)) r.checked = r.value === modes[id];
+    }
+    $('t-city').value = settings.weatherCity || '';
+    $('t-unit').value = settings.weatherUnit || 'auto';
+  }
+  const chosenModes = () => Object.fromEntries(TOOL_ROWS.map(([id]) => {
+    const r = document.querySelector(`input[name=tool-${id}]:checked`);
+    return [id, r ? r.value : (settings.toolModes || {})[id]];
+  }));
+  const dueText = (ms) => new Date(ms).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  function showPending(pending) {
+    const list = $('t-pending');
+    list.textContent = '';
+    for (const p of pending) {
+      const li = el('li', 'mem-fact tool-pending');
+      const what = el('span', 'mem-open');
+      what.append(el('b', null, (p.kind === 'timer' ? 'Timer' : 'Reminder') + (p.label ? ': ' + p.label : '')), el('small', null, dueText(p.due) + '  ·  ' + p.id));
+      const del = iconBtn('Cancel this ' + (p.kind === 'timer' ? 'timer' : 'reminder'));
+      del.addEventListener('click', async () => { await window.api.toolsCancel(p.id); fillPending(); });
+      li.append(what, del);
+      list.append(li);
+    }
+    $('t-none').hidden = pending.length > 0;
+    $('t-count').textContent = pending.length ? pending.length + ' pending' : '';
+  }
+  async function fillPending() { showPending((await window.api.toolsList()).pending); }
+  window.api.on('tools:changed', (t) => showPending(t.pending));
+
   async function save() {
     const btn = $('s-save');
     btn.disabled = true;
@@ -474,6 +540,9 @@
         moods: $('s-moods').checked,
         memoryAuto: $('s-memauto').checked,
         memoryKeepSessions: $('s-memkeep').checked,
+        toolModes: chosenModes(),
+        weatherCity: $('t-city').value,
+        weatherUnit: $('t-unit').value,
         clickThrough: $('s-through').checked,
         autoUpdate: $('s-autoupdate').checked,
         updateRepo: $('s-repo').value,
@@ -489,6 +558,7 @@
       buildTiles();
       showProvider(editingProvider);
       showTokenState();
+      $('t-city').value = settings.weatherCity || '';
       $('s-repo').value = settings.updateRepo || '';
       updateScaleHint();
       dirty = false;
