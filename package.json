@@ -1,6 +1,6 @@
 {
   "name": "desk-assistant",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "private": true,
   "description": "Animated 3D desktop assistant powered by Claude, Gemini and other AI services",
   "main": "main.js",
