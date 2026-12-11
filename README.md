@@ -78,6 +78,36 @@ Off by default. Turn on **Speak replies aloud** in Settings or the right-click m
 voice, pitch and speed (use **Test voice** to try them). The voices come from Windows; add more under
 Settings > Time & language > Speech.
 
+### Talking to her (voice input)
+
+Optional, and off until you install it. Everything runs on your PC: nothing you say is sent anywhere.
+
+1. Open **Settings > Voice** and, under **Voice input**, pick a **speech engine**:
+   - **NVIDIA GPU** (about 1.4 GB): answers in well under a second. Offered when an NVIDIA card is found.
+   - **CPU** (about 240 MB): a second or two per request, for PCs without an NVIDIA card.
+2. Optionally choose an **install location** with **Change…**. The files go in a `Makise Voice` folder there
+   (default: `%APPDATA%\desk-assistant\voice`). Changing it later moves them.
+3. Press **Download & install**. It downloads, checks and tests everything, then says **Ready**.
+4. Turn on **Voice input on**, check **Listen for her name**, pick your **Microphone**, and press **Save**.
+
+Then say her name and your request in one breath: "Makise, what time is it?" or "Hey Christina, tell me a
+joke". Saying just "Makise" and pausing works too: she waits a few seconds for the request. Press
+**Ctrl+Alt+V** to talk without saying her name (press again to finish early). What you said appears in the
+chat like a typed message, and typing still works as before. A small microphone next to **Send** shows when
+she is listening; right-click her for **Listen for her name** to switch it off quickly.
+
+If **Voice replies** is off she answers in the chat (and still moves as she talks); if it is on she answers aloud.
+She doesn't listen for her name while she is speaking, so she can't trigger herself.
+
+The speech engine loads when you start talking and unloads after 10 minutes without a request, so it holds
+no graphics memory while you aren't using it (the first request after that takes about a second longer).
+If she can't hear you, check Windows **Settings > Privacy & security > Microphone** allows desktop apps.
+**Remove voice files** in Settings deletes everything again.
+
+The downloaded parts come straight from their projects: the [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
+speech engine and the Whisper models (MIT), and the [Vosk](https://alphacephei.com/vosk/) small English model
+(Apache 2.0), which listens for her name. The Vosk listener code (`vosk-browser`, Apache 2.0) ships with her.
+
 ### Idle animations
 
 When she is idle she picks things to do: hands on hips, hands behind her back, hands clasped in front
