@@ -1,5 +1,5 @@
 // Project Makise: main process (window, settings, AI requests, system menu).
-const { app, BrowserWindow, ipcMain, Menu, protocol, net, screen, globalShortcut, safeStorage, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, protocol, net, screen, globalShortcut, safeStorage, dialog, shell, clipboard, desktopCapturer, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -11,6 +11,13 @@ const { MOOD_NAMES, buildSystemText, stripMoodTags } = require('./mood/prompt');
 const { createMemoryStore } = require('./memory/store');
 const { parseMemoryTags, allowedOps } = require('./memory/tags');
 const { parseToolTags, createHiddenTagStripper } = require('./tools/tags');
+const { sanitizeModes } = require('./tools/policy');
+const { toolsSection, timeStamp, lookupSection } = require('./tools/prompt');
+const { createReminders, dueLine } = require('./tools/reminders');
+const { listStartMenuApps } = require('./tools/open');
+const { createWeather, unitFor } = require('./tools/weather');
+const { captureScreen } = require('./tools/screen');
+const { createRunner } = require('./tools/runner');
 const { searchSessions } = require('./memory/search');
 const { memorySection, recallSection, factsWithinBudget, claudeSystemBlocks } = require('./memory/prompt');
 const { createVoiceInstaller, silentWav, hasNvidiaGpu } = require('./voice/installer');
@@ -94,6 +101,10 @@ const DEFAULTS = {
   modelRotation: 0,     // degrees, fixes a model that faces the wrong way
   theme: 'amadeus',     // the look of her chat and settings: 'amadeus', 'divergence' or 'labcoat'
   avatar: '',           // file name of the chosen model in the models folder; '' = the first .vrm (as before)
+  toolModes: sanitizeModes(),   // per tool: 'always', 'ask' or 'never' (tools/policy.js)
+  weatherCity: '',      // shown name of her home city for [weather], '' = none
+  weatherPlace: null,   // { name, country, lat, lon }, from Open-Meteo's place search when the city is saved
+  weatherUnit: 'auto',  // 'auto' (from the locale), 'c' or 'f'
   ...VOICE_DEFAULTS     // talking to her: see voice/settings.js
 };
 
@@ -130,6 +141,7 @@ function loadSettings() {
   delete settings.model;
   if (!settings.providers[settings.provider]) settings.provider = 'claude';
   if (!THEMES.includes(settings.theme)) settings.theme = DEFAULTS.theme;
+  settings.toolModes = sanitizeModes(settings.toolModes);
   // Older copies saved an empty repository; a blank one means "use the default".
   if (!settings.updateRepo) settings.updateRepo = DEFAULT_UPDATE_REPO;
   // Moving from the public build to the private one: follow the private repository from now on.
@@ -219,6 +231,8 @@ function sanitizeSettings(p) {
     if (p[k] !== undefined && Number.isFinite(n)) out[k] = Math.min(hi, Math.max(lo, n));
   }
   if (p.framing === 'full' || p.framing === 'upper') out.framing = p.framing;
+  if (p.toolModes && typeof p.toolModes === 'object') out.toolModes = sanitizeModes({ ...settings.toolModes, ...p.toolModes });
+  if (['auto', 'c', 'f'].includes(p.weatherUnit)) out.weatherUnit = p.weatherUnit;
   if (p.avatar === '' || (typeof p.avatar === 'string' && listAvatars().some((a) => a.file === p.avatar))) out.avatar = p.avatar;
   Object.assign(out, sanitizeVoiceSettings(p));
   return out;
@@ -538,6 +552,8 @@ if (gotLock) {
     loadSettings();
     ensureModelsFolder();
     createWindow();
+    if (app.isPackaged) app.setAppUserModelId('com.example.deskassistant');   // Windows notifications need it
+    win.webContents.once('did-finish-load', () => setTimeout(startReminders, 1500));   // the page shows what is due
 
     updater = createUpdater({
       app,
@@ -598,6 +614,7 @@ app.on('will-quit', () => {
   if (cursorTimer) clearInterval(cursorTimer);
   if (updater) updater.stop();
   if (memoryStore) memoryStore.endSession();
+  if (reminderStore) reminderStore.stop();
 });
 
 // ------------------------------------------------------------------ settings and model IPC
@@ -651,6 +668,17 @@ ipcMain.handle('settings:save', async (_e, patch) => {
     const repo = raw ? parseRepo(raw) : null;
     if (raw && !repo) return { error: 'Enter the update repository as owner/name, for example yourname/desk-assistant.' };
     settings.updateRepo = repo ? repo.slug : DEFAULT_UPDATE_REPO;   // clearing the box restores the default
+  }
+  if (patch && typeof patch.weatherCity === 'string' && patch.weatherCity.trim() !== settings.weatherCity) {
+    const city = patch.weatherCity.trim().slice(0, 100);
+    if (!city) { settings.weatherCity = ''; settings.weatherPlace = null; }
+    else {
+      let place;
+      try { place = await weather().geocode(city); } catch (err) { return { error: err.message + ' Check the connection and save again.' }; }
+      if (!place) return { error: `Open-Meteo knows no place called "${city}". Try another spelling, or add the country.` };
+      settings.weatherPlace = place;
+      settings.weatherCity = place.name + (place.country ? ', ' + place.country : '');
+    }
   }
   if (patch && patch.clearUpdateToken === true) settings.updateTokenEnc = '';
   if (patch && typeof patch.updateToken === 'string' && patch.updateToken.trim()) {
@@ -1005,6 +1033,7 @@ ipcMain.on('update:install', () => { if (updater) updater.install(); });
 function clearHistory() {
   history = [];
   chatEpoch++;
+  for (const answer of [...cards.values()]) answer(false);   // a waiting card counts as Deny
   memory().endSession();
 }
 
@@ -1033,16 +1062,26 @@ function systemText(cfg) {
   } catch (err) {
     console.warn('[memory] left out of this message:', err.message);
   }
-  return buildSystemText(settings.systemPrompt, cfg, settings.moods !== false, mem);
+  let tools = '';
+  try {
+    tools = toolsSection({ modes: settings.toolModes, pending: reminders().list(), city: settings.weatherCity });
+  } catch (err) {
+    console.warn('[tools] left out of this message:', err.message);
+  }
+  return buildSystemText(settings.systemPrompt, cfg, settings.moods !== false, [tools, mem].filter(Boolean).join('\n\n'));
 }
 
 // Prompt caching: the system text and the conversation so far are marked for caching, so later
 // messages in the same chat pay much less for them. Below the model's minimum size it does nothing.
 // extra: what a [recall: ...] found, for the second request of a recall only.
-async function chatClaude(key, cfg, onDelta, system, extra = '') {
+// images: a screenshot for a [look: screen], added to the last user message of this request only.
+async function chatClaude(key, cfg, onDelta, system, extra = '', images = []) {
   const client = new Anthropic({ apiKey: key });
   const messages = history.map((m, i) => i === history.length - 1
-    ? { role: m.role, content: [{ type: 'text', text: m.content, cache_control: { type: 'ephemeral' } }] }
+    ? { role: m.role, content: [
+      { type: 'text', text: m.content, cache_control: { type: 'ephemeral' } },
+      ...images.map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.mediaType, data: im.data } }))
+    ] }
     : m);
   const stream = client.messages.stream({
     model: cfg.model,
@@ -1100,12 +1139,16 @@ async function postChat(url, key, body, model) {
 }
 
 // Gemini, Groq, Ollama, Amazon Bedrock and most other services speak the same "OpenAI-style" API.
-async function chatOpenAIStyle(id, key, cfg, onDelta, system, extra = '') {
+async function chatOpenAIStyle(id, key, cfg, onDelta, system, extra = '', images = []) {
   const bases = endpointsFor(id, cfg);
+  const msgs = history.map((m, i) => i === history.length - 1 && images.length
+    ? { role: m.role, content: [{ type: 'text', text: m.content },
+      ...images.map((im) => ({ type: 'image_url', image_url: { url: `data:${im.mediaType};base64,${im.data}` } }))] }
+    : m);
   const body = {
     model: cfg.model,
     stream: true,
-    messages: [{ role: 'system', content: extra ? system + '\n\n' + extra : system }, ...history]
+    messages: [{ role: 'system', content: extra ? system + '\n\n' + extra : system }, ...msgs]
   };
   if (id === 'gemini') body.reasoning_effort = 'low'; // keep replies quick
 
@@ -1162,26 +1205,54 @@ ipcMain.handle('chat:send', async (e, text) => {
     if (id !== 'ollama' && !key) return { error: `No API key for ${cfg.label} yet. Right-click me, open Settings and paste one.` };
     if (!cfg.model) return { error: `Enter a model name for ${cfg.label} in Settings.` };
     const text0 = String(text);
-    history.push({ role: 'user', content: text0 });
+    // A hidden time stamp, so she always knows the time; not shown, not saved in her past conversations.
+    history.push({ role: 'user', content: timeStamp(new Date()) + ' ' + text0 });
     pushed = true;
-    // One request; memory tags never reach the page.
-    const ask = async (system, extra) => {
-      const strip = createHiddenTagStripper();
+    // One request; memory and tool tags never reach the page. In the second request (lookups: false) a
+    // repeated recall or lookup tag is just removed.
+    const ask = async (system, extra, images = [], lookups = true) => {
+      const strip = createHiddenTagStripper({ lookups });
       const send = (t) => { if (t && epoch === chatEpoch) e.sender.send('chat:delta', t); };
       const onDelta = (t) => send(strip.push(t));
       const raw = id === 'claude'
-        ? await chatClaude(key, cfg, onDelta, system, extra)
-        : await chatOpenAIStyle(id, key, cfg, onDelta, system, extra);
-      const parsed = parseMemoryTags(raw);
-      if (!parsed.recall) send(strip.end());
-      return parsed;
+        ? await chatClaude(key, cfg, onDelta, system, extra, images)
+        : await chatOpenAIStyle(id, key, cfg, onDelta, system, extra, images);
+      const mem = parseMemoryTags(raw);
+      const tools = parseToolTags(mem.text);
+      const recall = lookups ? mem.recall : null;
+      const found = lookups ? tools.lookups : [];
+      if (!recall && !found.length) send(strip.end());
+      if (tools.dropped) console.log('[tools] more than 3 actions in one reply,', tools.dropped, 'dropped');
+      return { text: tools.text, ops: mem.ops, recall, lookups: found, actions: tools.actions };
     };
     let reply = await ask(systemText(cfg));
     const ops = allowedOps(reply.ops, text0);
-    if (reply.recall) {                  // she asked to look in past conversations: search, then ask again
-      const hits = searchSessions(memory().allSessions(), reply.recall);
-      console.log('[memory] recall', JSON.stringify(reply.recall), '->', hits.length, 'hits');
-      reply = await ask(systemText(cfg), recallSection(hits));
+    let forced = false;
+    if (reply.recall || reply.lookups.length) {   // she asked to look something up: get it, then ask again once
+      const extras = [];
+      let images = [];
+      if (reply.recall) {
+        const hits = searchSessions(memory().allSessions(), reply.recall);
+        console.log('[memory] recall', JSON.stringify(reply.recall), '->', hits.length, 'hits');
+        extras.push(recallSection(hits));
+      }
+      if (reply.lookups.length) {
+        console.log('[tools] lookups', JSON.stringify(reply.lookups));
+        const r = await toolRunner().runLookups(reply.lookups);
+        forced = r.forced;           // she has read the clipboard or the screen: every action now asks
+        images = r.images;
+        const s = lookupSection(r.texts);
+        if (s) extras.push(s);
+      }
+      try {
+        reply = await ask(systemText(cfg), extras.join('\n\n'), images, false);
+      } catch (err) {
+        if (images.length && couldBeImageRefusal(err)) {
+          console.warn('[tools] request with a screenshot failed:', err.message);
+          throw new Error("This model can't see images. Pick one that can in Settings.");
+        }
+        throw err;
+      }
       ops.push(...allowedOps(reply.ops, text0));
     }
     const answer = reply.text;
@@ -1196,7 +1267,13 @@ ipcMain.handle('chat:send', async (e, text) => {
         console.warn('[memory] could not save:', err.message);
       }
     }
-    return { text: answer, noted };
+    // Actions run after the reply, and only ever from a reply to a message the user sent (this handler).
+    let tools = [];
+    if (epoch === chatEpoch && reply.actions.length) {
+      tools = await toolRunner().runActions(reply.actions, { forced });
+      pushToolsChanged();
+    }
+    return { text: answer, noted, tools };
   } catch (err) {
     console.error('[chat error]', err);
     if (pushed && epoch === chatEpoch) history.pop();
@@ -1206,6 +1283,113 @@ ipcMain.handle('chat:send', async (e, text) => {
     return { error: err && err.message ? err.message : String(err) };
   }
 });
+
+// ------------------------------------------------------------------ tools (tools/*.js)
+
+// A failed request that carried a screenshot: most likely the model cannot take images.
+function couldBeImageRefusal(err) {
+  return [400, 415, 422].includes(err && err.status) || /\berror (400|415|422)\b|image|vision|multimodal/i.test(String(err && err.message));
+}
+
+let reminderStore = null;
+function reminders() {
+  if (!reminderStore) {
+    reminderStore = createReminders({
+      file: path.join(app.getPath('userData'), 'reminders.json'),
+      onDue: (item, { late }) => {
+        const line = dueLine(item, { late });
+        console.log('[tools] due:', item.id, line);
+        if (win && !win.isDestroyed()) win.webContents.send('tools:due', { text: line, late });
+        try {
+          if (Notification.isSupported()) {
+            const n = new Notification({ title: item.kind === 'timer' ? 'Timer' : 'Reminder', body: line });
+            n.on('click', () => { if (win && !win.isDestroyed()) { win.show(); win.focus(); win.webContents.send('tools:showChat'); } });
+            n.show();
+          }
+        } catch (err) { console.warn('[tools] notification:', err.message); }
+        pushToolsChanged();
+      }
+    });
+    reminderStore.load();
+  }
+  return reminderStore;
+}
+function startReminders() { reminders().start(); }
+
+function pushToolsChanged() {
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('tools:changed', { pending: reminders().list() });
+}
+
+let weatherApi = null;
+const weather = () => (weatherApi = weatherApi || createWeather({ fetch: (url) => net.fetch(url, { signal: AbortSignal.timeout(15000) }) }));
+
+// Start menu apps, read again at most every 5 minutes.
+let appCache = { at: 0, list: [] };
+function startMenuApps() {
+  if (Date.now() - appCache.at > 300000) {
+    const dirs = [process.env.ProgramData, process.env.APPDATA].filter(Boolean)
+      .map((d) => path.join(d, 'Microsoft', 'Windows', 'Start Menu', 'Programs'));
+    appCache = { at: Date.now(), list: listStartMenuApps(dirs) };
+  }
+  return appCache.list;
+}
+
+// The Allow/Deny card: shown in her chat; no answer within 60 seconds counts as Deny.
+const CARD_MS = 60000;
+let cardSeq = 0;
+const cards = new Map();   // id -> answer(allow)
+function confirmCard(card) {
+  return new Promise((resolve) => {
+    if (!win || win.isDestroyed()) { resolve(false); return; }
+    const id = ++cardSeq;
+    const timer = setTimeout(() => {
+      cards.delete(id);
+      if (win && !win.isDestroyed()) win.webContents.send('tools:expired', id);
+      resolve(false);
+    }, CARD_MS);
+    cards.set(id, (allow) => {
+      clearTimeout(timer);
+      cards.delete(id);
+      if (win && !win.isDestroyed()) win.webContents.send('tools:closed', { id, allow: !!allow });
+      resolve(!!allow);
+    });
+    win.webContents.send('tools:confirm', { id, ...card });
+  });
+}
+ipcMain.on('tools:answer', (e, id, allow) => {
+  if (!win || e.sender !== win.webContents) return;     // only her own chat answers a card
+  const answer = cards.get(Number(id));
+  if (answer) answer(allow === true);
+});
+
+let runner = null;
+function toolRunner() {
+  if (!runner) {
+    runner = createRunner({
+      modes: () => settings.toolModes,
+      service: () => settings.providers[settings.provider].label,
+      confirm: confirmCard,
+      react: (tool) => { if (win && !win.isDestroyed()) win.webContents.send('tools:react', tool); },
+      reminders: reminders(),
+      openUrl: (url) => shell.openExternal(url),
+      openPath: (p) => shell.openPath(p),
+      apps: startMenuApps,
+      fileOptions: () => ({ folders: { home: app.getPath('home'), documents: app.getPath('documents'), desktop: app.getPath('desktop'), downloads: app.getPath('downloads') } }),
+      clipboard,
+      capture: () => captureScreen({ desktopCapturer, screen, windows: [win, settingsWin] }),
+      weatherCity: () => settings.weatherCity,
+      weather: async (city, { named }) => {
+        let place = named ? await weather().geocode(city) : settings.weatherPlace || await weather().geocode(city);
+        if (!place) return `No place called "${city}" was found.`;
+        return weather().report({ place, unit: unitFor(settings.weatherUnit, app.getLocale()) });
+      }
+    });
+  }
+  return runner;
+}
+
+ipcMain.handle('tools:list', () => ({ pending: reminders().list() }));
+ipcMain.handle('tools:cancel', (_e, id) => { const ok = reminders().cancel(String(id)); pushToolsChanged(); return ok; });
 
 // ------------------------------------------------------------------ window IPC
 

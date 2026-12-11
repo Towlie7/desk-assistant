@@ -2,7 +2,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 // Messages the main process may push to the page.
-const EVENTS = ['cursor', 'chat:delta', 'settings:changed', 'ui:toggleChat', 'ui:cleared', 'ui:testVoice', 'settings:focus', 'ui:gesture', 'ui:mood', 'ui:clip', 'update:status', 'voice:progress', 'voice:status', 'ui:pushToTalk'];
+const EVENTS = ['cursor', 'chat:delta', 'settings:changed', 'ui:toggleChat', 'ui:cleared', 'ui:testVoice', 'settings:focus', 'ui:gesture', 'ui:mood', 'ui:clip', 'update:status', 'voice:progress', 'voice:status', 'ui:pushToTalk',
+  'tools:confirm', 'tools:expired', 'tools:closed', 'tools:react', 'tools:due', 'tools:showChat', 'tools:changed'];
 
 contextBridge.exposeInMainWorld('api', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -27,6 +28,9 @@ contextBridge.exposeInMainWorld('api', {
   memoryDeleteSession: (file) => ipcRenderer.invoke('memory:deleteSession', file),
   memoryClear: () => ipcRenderer.invoke('memory:clear'),
   memoryOpen: () => ipcRenderer.send('memory:open'),
+  toolsAnswer: (id, allow) => ipcRenderer.send('tools:answer', id, allow === true),
+  toolsList: () => ipcRenderer.invoke('tools:list'),
+  toolsCancel: (id) => ipcRenderer.invoke('tools:cancel', id),
   voiceStatus: () => ipcRenderer.invoke('voice:status'),
   voiceInstall: (engine) => ipcRenderer.invoke('voice:install', engine),
   voiceCancel: () => ipcRenderer.send('voice:cancel'),
