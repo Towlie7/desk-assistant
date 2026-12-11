@@ -16,6 +16,8 @@
     }
   }
   </script>
+  <!-- The wake-word listener (Vosk, Apache 2.0): sets window.Vosk. Its model is downloaded on request. -->
+  <script src="app://local/node_modules/vosk-browser/dist/vosk.js"></script>
 </head>
 <body>
   <div id="app">
@@ -26,6 +28,7 @@
       <div id="note" hidden></div>
       <div id="inputRow">
         <input id="input" type="text" placeholder="Say something..." autocomplete="off">
+        <span id="mic" hidden role="status" title="Listening for her name"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></span>
         <button id="sendBtn">Send</button>
         <button id="gearBtn" class="quiet icon" type="button" title="Settings" aria-label="Settings">&#9881;</button>
       </div>

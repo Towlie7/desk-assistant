@@ -9,6 +9,8 @@ import { HAIR_TUNE, COAT_PAD, HIPS_HAND_PAD, SWING_BEAT, HAIR_PUSH, HAIR_PUSH_RA
 import { ClipPlayer, clipName } from './clips.js';
 import { ArmKeepOut } from './keepout.js';
 import * as chrome from './chrome.js';
+import { createListener } from './voice/listener.js';
+import { createSendQueue } from './voice/queue.js';
 const { VRMLoaderPlugin, VRMUtils } = VRMNS;
 
 const $ = (id) => document.getElementById(id);
@@ -1804,8 +1806,11 @@ function speak(text) {
   if (voice) { u.voice = voice; u.lang = voice.lang; }
   u.pitch = Number(settings.voicePitch) || 1.1;
   u.rate = Number(settings.voiceRate) || 1.05;
-  u.onstart = () => { if (currentUtterance === u) state = 'talking'; };
-  u.onend = u.onerror = () => { if (currentUtterance === u && !busy) state = 'idle'; };   // not if she is already thinking about the next message
+  u.onstart = () => { listener.pause(); if (currentUtterance === u) state = 'talking'; };   // she must not hear herself
+  u.onend = u.onerror = () => {
+    if (currentUtterance === u) listener.resume();
+    if (currentUtterance === u && !busy) state = 'idle';   // not if she is already thinking about the next message
+  };
   speechSynthesis.speak(u);
 }
 
@@ -1818,12 +1823,25 @@ window.api.on('chat:delta', (t) => {
   if (!settings.voiceEnabled) state = 'talking';
 });
 
-async function sendMessage() {
+// Typed and spoken messages both come through here, and go to her one at a time.
+const sendQueue = createSendQueue(sendNow);
+function submitText(text) {
+  const el = addMsg('user', text);
+  if (busy || sendQueue.pending) el.classList.add('waiting');
+  log.scrollTop = log.scrollHeight;
+  return sendQueue.push({ text, el });
+}
+
+function sendMessage() {
   const text = input.value.trim();
-  if (!text || busy) return;
+  if (!text) return;
   input.value = '';
+  submitText(text);
+}
+
+async function sendNow({ text, el }) {
+  el.classList.remove('waiting');
   busy = true;
-  addMsg('user', text);
   streamEl = addMsg('bot', '...');
   state = 'thinking';
   chrome.thinking(true);
@@ -1873,7 +1891,36 @@ window.api.on('settings:changed', (s) => {
   applyFraming();
   applyScale(s.effectiveScale || 1);
   if (!s.voiceEnabled) speechSynthesis.cancel();
+  applyVoiceInput();
 });
 window.api.on('cursor', (c) => { lookTarget.x = c.x; lookTarget.y = c.y; attention.lastCursorAt = clock.elapsedTime; });
 window.api.on('ui:toggleChat', () => toggleChat());
+
+// ---------------------------------------------------------------- talking to her (voice input)
+const listener = createListener({
+  api: window.api,
+  onState: (s) => {
+    chrome.setMic(s);
+    if (s === 'recording') {
+      toggleChat(true);
+      lookTarget.x = 0; lookTarget.y = 0;            // she looks at you while you talk to her
+      attention.lastCursorAt = clock.elapsedTime;
+    }
+  },
+  onText: (text) => { toggleChat(true); submitText(text); },
+  onError: (message) => { toggleChat(true); addMsg('err', message); log.scrollTop = log.scrollHeight; }
+});
+let voiceKey = null;
+function applyVoiceInput() {
+  const key = settings.voiceInput ? [settings.wakeWords !== false, settings.micDeviceId || ''].join('|') : '';
+  if (key === voiceKey) return;                     // only restart when something that matters changed
+  voiceKey = key;
+  if (key) listener.start({ deviceId: settings.micDeviceId || '', wakeWords: settings.wakeWords !== false });
+  else listener.stop();
+}
+window.api.on('ui:pushToTalk', () => {
+  speechSynthesis.cancel();
+  listener.pushToTalk();
+});
+applyVoiceInput();
 window.api.on('ui:cleared', () => { log.innerHTML = ''; });
