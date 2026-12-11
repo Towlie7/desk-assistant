@@ -11,10 +11,12 @@ function moodInstruction() {
     'The user never sees the tags, so never mention them. Anything else (code, links, lists) you write as usual.';
 }
 
-function buildSystemText(base, cfg, moodsOn) {
-  const text = base +
+// memoryText (see memory/prompt.js) goes last, so the parts that never change stay in front.
+function buildSystemText(base, cfg, moodsOn, memoryText = '') {
+  let text = base +
     `\n\n(For reference only: you are running on the model "${cfg.model}" via ${cfg.label}. Mention this only if asked.)`;
-  return moodsOn ? text + '\n\n' + moodInstruction() : text;
+  if (moodsOn) text += '\n\n' + moodInstruction();
+  return memoryText ? text + '\n\n' + memoryText : text;
 }
 
 module.exports = { MOOD_NAMES, moodInstruction, buildSystemText };

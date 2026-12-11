@@ -14,6 +14,9 @@ test('on appends instruction naming every mood', () => {
   for (const n of MOOD_NAMES) assert.ok(s.includes('[' + n + ']'), n);
 });
 
+test('memory text goes last', () =>
+  assert.ok(buildSystemText('P', { model: 'm', label: 'L' }, true, 'MEM').endsWith('\n\nMEM')));
+
 test('the instruction does not forbid square brackets in normal answers (code, JSON, links)', () => {
   const s = buildSystemText('P', { model: 'm', label: 'L' }, true);
   assert.ok(!/never use square brackets/i.test(s));
