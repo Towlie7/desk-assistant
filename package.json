@@ -39,6 +39,7 @@
       "updater.js",
       "voice/**/*",
       "mood/**/*",
+      "memory/**/*",
       "renderer/**/*",
       {
         "from": "node_modules/three/examples/jsm",
