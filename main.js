@@ -613,9 +613,15 @@ function pickModelFile(files) {
 }
 
 // A prop she can hold (the can she drinks from): the best .glb or .gltf, preferring a name like "can".
+// The Divergence Meter has its own gesture, so it is never taken for the can.
+const isMeterFile = (f) => /divergence|meter|nixie/i.test(f);
 function pickPropFile(files) {
-  const models = files.filter((f) => /\.(glb|gltf)$/i.test(f));
+  const models = files.filter((f) => /\.(glb|gltf)$/i.test(f) && !isMeterFile(f));
   return models.find((f) => /can|soda|pepper/i.test(f)) || models[0] || null;
+}
+// The Divergence Meter she takes out and looks over: a .glb or .gltf in props named like "divergence_meter".
+function pickMeterFile(files) {
+  return files.find((f) => /\.(glb|gltf)$/i.test(f) && isMeterFile(f)) || null;
 }
 
 // Looks in your models folder first, then in the project's own models folder (handy when running from source).
@@ -635,6 +641,7 @@ function findInModels(sub, pick) {
 
 ipcMain.handle('model:find', () => findInModels('', pickModelFile));
 ipcMain.handle('prop:find', () => findInModels('props', pickPropFile));
+ipcMain.handle('meter:find', () => findInModels('props', pickMeterFile));
 
 // Animation clips (.vrma, or Mixamo .fbx) in the "animations" folder; the ones in "animations/idle" also play now and
 // then on their own. A clip in your models folder wins over one with the same name in the project's.
@@ -912,7 +919,8 @@ ipcMain.on('menu:show', () => {
   };
   const gestures = [
     ['Hands on hips', 'hips'], ['Hands behind back', 'back'], ['Hands in front (fidget)', 'front'],
-    ['Brush hair back', 'hair'], ['Swing arms', 'armswing'], ['Pace (hands behind back)', 'pace'], ['Drink a can', 'drink'], ['Tap foot', 'tap'],
+    ['Brush hair back', 'hair'], ['Swing arms', 'armswing'], ['Pace (hands behind back)', 'pace'], ['Drink a can', 'drink'],
+    ['Look over the Divergence Meter', 'inspect'], ['Tap foot', 'tap'],
     ['Swing leg', 'legswing'], ['Stop gestures', 'reset']
   ];
   Menu.buildFromTemplate([

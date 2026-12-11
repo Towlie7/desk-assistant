@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('api', {
   saveSettings: (s) => ipcRenderer.invoke('settings:save', s),
   findModel: () => ipcRenderer.invoke('model:find'),
   findProp: () => ipcRenderer.invoke('prop:find'),
+  findMeter: () => ipcRenderer.invoke('meter:find'),
   listClips: () => ipcRenderer.invoke('clips:list'),
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
   installUpdate: () => ipcRenderer.send('update:install'),

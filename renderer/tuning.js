@@ -59,6 +59,26 @@ export const DRINK_TUNE = {
   headTilt: 0.10       // how far she tilts it (towards her right shoulder). Use a minus sign to go the other way.
 };
 
+// Looking over the Divergence Meter: now and then she takes it out, holds it in both hands and turns it over,
+// puzzled, then puts it away. Needs a model named like "divergence_meter.glb" in models/props.
+//   INSPECT_EVERY = the least time, in seconds, between looks (she may wait longer)
+//   length      = how long the meter is, in model units (one unit is about 0.8 m, so 0.27 is about 22 cm)
+//   up / forward = where she holds it, from her head bone: how far below her head, and how far in front of it
+//   tipBack     = how far the display tips back toward her, so she looks down onto the digits (radians)
+//   turn        = how far she turns it to look at each end (radians)
+//   headTilt    = her puzzled head tilt (radians, towards her left shoulder; a minus sign goes the other way)
+//   puzzled     = how strongly her face shows it (0 = not at all, 1 = fully)
+export const INSPECT_EVERY = 200;
+export const METER_TUNE = {
+  length: 0.27,
+  up: -0.24,
+  forward: 0.2,
+  tipBack: 0.35,
+  turn: 0.75,
+  headTilt: 0.16,
+  puzzled: 0.5
+};
+
 // How the can is lit. A shiny metal can needs something to reflect or it turns almost black, so the can gets its
 // own soft studio to reflect (her own materials are not touched).
 //   envIntensity = how strong the reflections are      brightness   = overall lightness of the can's colours

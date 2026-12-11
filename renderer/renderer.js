@@ -3,7 +3,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import * as VRMNS from '@pixiv/three-vrm';
 import { HAIR_TUNE, COAT_PAD, HIPS_HAND_PAD, SWING_BEAT, HAIR_PUSH, HAIR_PUSH_RANGE, HAND_PHYSICS,
-  PACE_RANGE, PACE_HIP_SWING, PACE_STEP_RATE, LIVELINESS, DRINK_EVERY, DRINK_TUNE, CAN_LOOK, GRIP_CURL, MAX_FPS } from './tuning.js';
+  PACE_RANGE, PACE_HIP_SWING, PACE_STEP_RATE, LIVELINESS, DRINK_EVERY, DRINK_TUNE, CAN_LOOK, GRIP_CURL, MAX_FPS,
+  INSPECT_EVERY, METER_TUNE } from './tuning.js';
 import { ClipPlayer, clipName } from './clips.js';
 import * as chrome from './chrome.js';
 const { VRMLoaderPlugin, VRMUtils } = VRMNS;
@@ -103,7 +104,7 @@ function setupModel(root, gltfClips) {
 
   if (vrm) {
     for (const b of VRMNS.VRMHumanBoneList) bones[b] = vrm.humanoid.getNormalizedBoneNode(b);   // looked up once, used every frame
-    relaxPose(); setupLegs(); setupGestures(); setupHandColliders(); setupHairPush(); setupProp(); if (vrm.lookAt) vrm.lookAt.target = gaze;
+    relaxPose(); setupLegs(); setupGestures(); setupHandColliders(); setupHairPush(); setupProp(); setupMeter(); if (vrm.lookAt) vrm.lookAt.target = gaze;
     clips = new ClipPlayer(vrm);
     refreshClips();
   }
@@ -605,6 +606,68 @@ function setupGestures() {
         report.push(name + '/' + side + ' miss=' + miss.toFixed(3));
       }
     }
+    // Holding the Divergence Meter in both hands, a hand on each end, at a few angles as she turns it over.
+    // Each angle is solved right hand first; the meter is then placed where that hand actually ended up, and the
+    // left hand reaches for the other end. Where the meter sits in her right hand is kept for each angle, and the
+    // animation slides between them, which reads as her turning it in her fingers.
+    gestureData.inspect = null;
+    try {
+      const M = METER_TUNE, half = M.length / 2;
+      const palmLen = wp('rightHand').distanceTo(wp('rightMiddleProximal')) * 0.6;   // wrist to middle of the palm
+      const left = lat, right = lat.clone().negate();
+      // The meter's own axes: x along it (toward her right hand), y up out of the tubes, z out of the display.
+      const meterQ = (yaw, tip, roll) => {
+        const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, U, F.clone().negate()));
+        const qTip = new THREE.Quaternion().setFromAxisAngle(lat, tip);       // the display tips up toward her eyes
+        const qRoll = new THREE.Quaternion().setFromAxisAngle(F, roll);
+        const qYaw = new THREE.Quaternion().setFromAxisAngle(U, yaw);
+        return qYaw.multiply(qRoll).multiply(qTip).multiply(q);
+      };
+      const applyArm = (side, p) => {
+        const s = armPose[side].sign, shB = n(side + 'Shoulder');
+        if (shB) shB.rotation.set(0, 0, gestureData.shrugSign[side] * (p.shrug || 0));
+        n(side + 'UpperArm').rotation.set(p.fwd, p.twist, s * p.lower);
+        n(side + 'LowerArm').rotation.set(0, gestureData.elbowSign[side] * p.elbow, 0);
+        n(side + 'Hand').rotation.set(p.wx, p.wy, p.wz);
+        n(side + 'Hand').updateWorldMatrix(true, false);
+      };
+      const resetArm = (side) => applyArm(side, { fwd: 0, twist: 0, lower: 1.3, elbow: 0, wx: 0, wy: 0, wz: 0, shrug: 0 });
+      // Wrist target for the hand holding one end: palm flat on the end, fingers reaching forward round it.
+      const holdAt = (end, inward, ax) => {
+        const dir = ax.z.clone().multiplyScalar(-0.85).addScaledVector(ax.y, 0.35).normalize();
+        const target = end.clone().addScaledVector(inward, -0.018).addScaledVector(dir, -palmLen);
+        return { target, opts: { orient: { dir, palm: inward }, wrist: true, elbowMin: 0.8, elbowDrop: 0.35,
+          minElbowOut: halfSh * 0.85, handWeight: 1, shrug: 0.03 } };
+      };
+      const angles = {
+        A: { yaw: 0, tip: M.tipBack, roll: 0, shift: 0 },
+        B: { yaw: M.turn, tip: M.tipBack * 0.5, roll: 0.1, shift: 0.04 },          // her right end turned away
+        C: { yaw: -M.turn * 0.8, tip: M.tipBack + 0.3, roll: -0.12, shift: 0.04 }  // the other way, tipped up to peer in
+      };
+      const keys = {};
+      for (const [key, a] of Object.entries(angles)) {
+        const q = meterQ(a.yaw, a.tip, a.roll);
+        const ax = { x: new V3(1, 0, 0).applyQuaternion(q), y: new V3(0, 1, 0).applyQuaternion(q), z: new V3(0, 0, 1).applyQuaternion(q) };
+        const C = headP.clone().addScaledVector(U, M.up).addScaledVector(F, M.forward + a.shift);
+        const hr = holdAt(C.clone().addScaledVector(ax.x, half), ax.x.clone().negate(), ax);
+        const rres = solveArm('right', hr.target, hr.opts);
+        applyArm('right', rres.p);
+        const handR = n('rightHand');
+        C.add(handR.getWorldPosition(new V3()).sub(hr.target));          // the meter goes where her right hand really is
+        const hl = holdAt(C.clone().addScaledVector(ax.x, -half), ax.x.clone(), ax);
+        const lres = solveArm('left', hl.target, hl.opts);
+        // Where the meter sits in her right hand, in the hand's own space.
+        const local = handR.matrixWorld.clone().invert().multiply(new THREE.Matrix4().compose(C, q, new V3(1, 1, 1)));
+        const pos = new V3(), quat = new THREE.Quaternion(), scl = new V3();
+        local.decompose(pos, quat, scl);
+        keys[key] = { right: rres.p, left: lres.p, pos, quat, handScale: 1 / scl.x };
+        resetArm('right');
+        report.push('inspect' + key + ' miss=' + Math.sqrt(rres.cost / 400).toFixed(3) + '/' + Math.sqrt(lres.cost / 400).toFixed(3));
+      }
+      gestureData.inspect = keys;
+    } catch (err) {
+      console.warn('[meter] could not work out how she holds the meter', err);
+    }
     // An odd model can leave the rest pose unreachable: fall back to the plain lowered arms then.
     for (const side of ['left', 'right']) if (!(restMiss[side] < 0.12)) delete poses.rest[side];
     gestureData.poses = poses;
@@ -886,18 +949,143 @@ function drinkTimeline(k) {
 }
 // </prop>
 
+// <meter>
+// The Divergence Meter: she takes it out of her coat pocket, holds it in both hands and turns it over, puzzled,
+// then puts it away. It is loaded from models/props (a file named like "divergence_meter.glb") and rides in her
+// right hand; the left hand holds the other end (both hand poses are solved in setupGestures).
+let meterRoot = null;         // the meter, parented to her right hand
+let meterScale = 1;           // its full-size scale in hand space
+let meterVis = 0;
+let lastInspectAt = 0;
+let inspectNow = null;        // this frame's point in the inspect timeline
+let inspW = 0, inspHead = 0, inspTilt = 0, inspTurn = 0, inspPuzzle = 0, inspSurprise = 0;
+
+async function setupMeter() {
+  try {
+    if (!vrm || !gestureData.ready || !gestureData.inspect) return;
+    const url = await window.api.findMeter();
+    if (!url) { console.log('[meter] no Divergence Meter model in models/props'); return; }
+    const inner = await new Promise((resolve) => new GLTFLoader().load(url, (g) => resolve(g.scene), undefined,
+      (err) => { console.warn('[meter] could not load the meter model', err); resolve(null); }));
+    if (!inner) return;
+    const env = makePropEnvironment();
+    inner.traverse((o) => {
+      if (!o.isMesh) return;
+      for (const mat of [].concat(o.material || [])) {
+        if (!mat || !mat.isMeshStandardMaterial) continue;
+        mat.envMap = env;
+        mat.envMapIntensity = 0.9;
+        mat.roughness = Math.max(mat.roughness, 0.25);
+        mat.needsUpdate = true;
+      }
+    });
+    // Centre it, and turn it so its longest side runs along x (the model already faces its display toward +z).
+    const box = new THREE.Box3().setFromObject(inner);
+    const size = box.getSize(new THREE.Vector3());
+    inner.position.sub(box.getCenter(new THREE.Vector3()));
+    const turned = new THREE.Group();
+    turned.add(inner);
+    if (size.z > size.x && size.z >= size.y) { turned.rotation.y = Math.PI / 2; [size.x, size.z] = [size.z, size.x]; }
+    const k = gestureData.inspect.A;
+    meterScale = METER_TUNE.length / Math.max(size.x, 1e-6) / k.handScale;
+    meterRoot = new THREE.Group();
+    meterRoot.add(turned);
+    meterRoot.position.copy(k.pos);
+    meterRoot.quaternion.copy(k.quat);
+    meterRoot.visible = false;
+    meterRoot.scale.setScalar(1e-4);
+    vrm.humanoid.getNormalizedBoneNode('rightHand').add(meterRoot);
+    console.log('[meter] ready, size', size.toArray().map((v) => v.toFixed(2)).join(' x '));
+  } catch (err) {
+    console.error('[meter] could not set up the meter', err);
+    meterRoot = null;
+  }
+}
+
+// The look-over, as a timeline: [time in seconds, right hand, left hand, where the meter sits in her hand,
+// meter shown, head down, puzzled head tilt, head turn, puzzled face, surprise].
+// Hands: 'neutral' = at rest, 'Pocket' = at her coat pocket, A/B/C = holding the meter at one of its angles.
+const INSPECT_KEYS = [
+  [0.0, 'neutral', 'neutral', 'A', 0, 0, 0, 0, 0, 0],
+  [0.9, 'Pocket', 'neutral', 'A', 0, 0, 0, 0, 0, 0],       // reach into her pocket
+  [1.2, 'Pocket', 'neutral', 'A', 1, -0.05, 0, 0, 0, 0],   // ...and take it out
+  [2.3, 'A', 'A', 'A', 1, -0.22, 0.2, 0, 0.3, 0],          // bring it up into both hands
+  [3.3, 'A', 'A', 'A', 1, -0.26, 0.7, 0, 0.8, 0],          // hm?
+  [4.5, 'B', 'B', 'B', 1, -0.22, 0.5, -0.4, 0.6, 0],       // turn it to look at one end
+  [5.6, 'B', 'B', 'B', 1, -0.24, 0.6, -0.5, 0.8, 0],
+  [6.8, 'C', 'C', 'C', 1, -0.30, 0.3, 0.45, 0.5, 0.5],     // the other way, tipped up to peer in
+  [7.8, 'C', 'C', 'C', 1, -0.32, 0.8, 0.5, 0.9, 0.2],
+  [8.9, 'A', 'A', 'A', 1, -0.24, 1, 0, 1, 0],              // back to the front: a long, puzzled look
+  [10.0, 'A', 'A', 'A', 1, -0.22, 0.6, 0, 0.6, 0],
+  [11.1, 'Pocket', 'neutral', 'A', 1, -0.05, 0.1, 0, 0.2, 0],   // put it away
+  [11.4, 'Pocket', 'neutral', 'A', 0, 0, 0, 0, 0, 0],
+  [12.2, 'neutral', 'neutral', 'A', 0, 0, 0, 0, 0, 0]
+];
+const INSPECT_LENGTH = INSPECT_KEYS[INSPECT_KEYS.length - 1][0];
+
+function inspectPose(side, name) {
+  if (name === 'neutral') return restPose(side);
+  if (name === 'Pocket') {
+    const p = gestureData.poses.drinkPocket;
+    return { ...NEUTRAL, ...(p && p[side]), curl: 1.8, grip: 0.5 };
+  }
+  const k = gestureData.inspect[name];
+  return { ...NEUTRAL, ...k[side], curl: 1.7, grip: 0.45 };
+}
+
+function inspectTimeline(k) {
+  let i = 0;
+  while (i < INSPECT_KEYS.length - 2 && k >= INSPECT_KEYS[i + 1][0]) i++;
+  const a = INSPECT_KEYS[i], b = INSPECT_KEYS[i + 1];
+  const u = easeInOut(Math.min(1, Math.max(0, (k - a[0]) / (b[0] - a[0]))));
+  const mix = (x, y) => x + (y - x) * u;
+  const ka = gestureData.inspect[a[3]], kb = gestureData.inspect[b[3]];
+  const fidget = 0.04 * Math.sin(k * 1.7) * Math.min(a[4], b[4]);   // her fingers never hold it perfectly still
+  const pose = { right: lerpP(inspectPose('right', a[1]), inspectPose('right', b[1]), u),
+    left: lerpP(inspectPose('left', a[2]), inspectPose('left', b[2]), u) };
+  pose.right.wy += fidget;
+  pose.left.wy += fidget;
+  return {
+    pose,
+    pos: ka.pos.clone().lerp(kb.pos, u),
+    quat: ka.quat.clone().slerp(kb.quat, u),
+    vis: mix(a[4], b[4]), head: mix(a[5], b[5]), tilt: mix(a[6], b[6]), turn: mix(a[7], b[7]),
+    puzzle: mix(a[8], b[8]), surprise: mix(a[9], b[9]),
+    holding: a[1] !== 'neutral' || b[1] !== 'neutral' ? 1 : 0
+  };
+}
+
+function updateMeter(dt, ins) {
+  const f = (rate) => 1 - Math.exp(-dt * rate);
+  meterVis += ((ins ? ins.vis : 0) - meterVis) * f(14);
+  inspW += ((ins ? ins.holding : 0) - inspW) * f(4);
+  inspHead += ((ins ? ins.head : 0) - inspHead) * f(5);
+  inspTilt += ((ins ? ins.tilt : 0) - inspTilt) * f(3);
+  inspTurn += ((ins ? ins.turn : 0) - inspTurn) * f(4);
+  inspPuzzle += ((ins ? ins.puzzle : 0) - inspPuzzle) * f(4);
+  inspSurprise += ((ins ? ins.surprise : 0) - inspSurprise) * f(6);
+  if (!meterRoot) return;
+  if (ins) { meterRoot.position.copy(ins.pos); meterRoot.quaternion.copy(ins.quat); }
+  const s = easeInOut(Math.min(1, Math.max(0, meterVis)));
+  meterRoot.visible = s > 0.02;
+  meterRoot.scale.setScalar(Math.max(meterScale * s, 1e-4));
+}
+// </meter>
+
 function pickArm(t) {
   const options = [['none', 0.25], ['hips', 0.2], ['back', 0.2], ['front', 0.16], ['hair', 0.12], ['armswing', 0.1], ['pace', 0.1]];
   if (propRoot && t - lastDrinkAt >= DRINK_EVERY) options.push(['drink', 0.15]);   // only now and then
+  if (meterRoot && t - lastInspectAt >= INSPECT_EVERY) options.push(['inspect', 0.12]);
   const idleClips = clipList.filter((c) => c.idle);
   refreshClips();                                                                 // picks up newly added clips for next time
   if (clips && idleClips.length) options.push(['clip', 0.15]);                    // a clip from animations\idle
   const name = pickWeighted(options, armCh.name);
   if (name === 'clip') { startClip(idleClips[Math.floor(Math.random() * idleClips.length)].url, false, false); return; }
-  const dur = { none: [4, 8], hips: [7, 11], back: [8, 13], front: [7, 11], hair: [4.4, 4.4], armswing: [5, 8], pace: [1, 1], drink: [DRINK_LENGTH + 0.2, DRINK_LENGTH + 0.2] }[name];
+  const dur = { none: [4, 8], hips: [7, 11], back: [8, 13], front: [7, 11], hair: [4.4, 4.4], armswing: [5, 8], pace: [1, 1], drink: [DRINK_LENGTH + 0.2, DRINK_LENGTH + 0.2], inspect: [INSPECT_LENGTH + 0.2, INSPECT_LENGTH + 0.2] }[name];
   Object.assign(armCh, { name, t0: t, until: t + between(dur[0], dur[1]), side: Math.random() < 0.5 ? 'left' : 'right' });
   if (name === 'pace') startPace(t);
   if (name === 'drink') lastDrinkAt = t;
+  if (name === 'inspect') lastInspectAt = t;
 }
 function pickLeg(t) {
   const name = pickWeighted([['none', 0.35], ['tap', 0.35], ['legswing', 0.3]], legCh.name);
@@ -1102,10 +1290,14 @@ function playGesture(name) {
     Object.assign(legCh, { name: 'none', manual: true, until: t + 8 });
   } else if (name === 'drink' && !propRoot) {
     console.warn('[can] no can is ready, so there is nothing to drink from');
-  } else if (['hips', 'back', 'front', 'hair', 'armswing', 'pace', 'drink'].includes(name)) {
-    Object.assign(armCh, { name, t0: t, side, manual: true, until: t + (name === 'hair' ? 4.4 : name === 'drink' ? DRINK_LENGTH + 0.2 : 10) });
+  } else if (name === 'inspect' && !meterRoot) {
+    console.warn('[meter] no Divergence Meter is ready (put divergence_meter.glb in models/props)');
+  } else if (['hips', 'back', 'front', 'hair', 'armswing', 'pace', 'drink', 'inspect'].includes(name)) {
+    const len = name === 'hair' ? 4.4 : name === 'drink' ? DRINK_LENGTH + 0.2 : name === 'inspect' ? INSPECT_LENGTH + 0.2 : 10;
+    Object.assign(armCh, { name, t0: t, side, manual: true, until: t + len });
     if (name === 'pace') startPace(t);
     if (name === 'drink') lastDrinkAt = t;
+    if (name === 'inspect') lastInspectAt = t;
   } else if (['tap', 'legswing'].includes(name)) {
     Object.assign(legCh, { name, t0: t, side, manual: true, until: t + 9 });
   }
@@ -1160,6 +1352,8 @@ function armTarget(side, t) {
     }
     case 'drink':
       return side === 'right' && drinkNow ? drinkNow.pose : base;   // the right hand does the drinking
+    case 'inspect':
+      return inspectNow ? inspectNow.pose[side] : base;
     case 'armswing': {
       // Playful, kid-like swing: both arms swing together from her relaxed pose, forward and back close to
       // her sides (further forward than back, so the hands clear the coat), the elbows bend on the way up,
@@ -1280,8 +1474,10 @@ function frame(now = 0) {
     drinkTurn += ((dr ? dr.turn : 0) - drinkTurn) * (1 - Math.exp(-dt * 6));
     drinkTilt += ((dr ? dr.tilt : 0) - drinkTilt) * (1 - Math.exp(-dt * 6));
     updateProp(dt, dr);
+    const ins = inspectNow = armCh.name === 'inspect' && gestureData.inspect ? inspectTimeline(t - armCh.t0) : null;
+    updateMeter(dt, ins);
     const paceAmpW = pace.amp * paceW;       // how much walking is going on right now
-    const lw = 1 - 0.85 * paceW;              // she looks ahead, not at the cursor, while pacing
+    const lw = (1 - 0.85 * paceW) * (1 - 0.9 * inspW);   // she looks ahead while pacing, and at the meter while holding it
     swingAmp += ((armCh.name === 'armswing' ? 1 : 0) - swingAmp) * (1 - Math.exp(-dt * 3));
     const sway = Math.sin(t * SWING_BEAT * 0.5) * swingAmp;        // hips and shoulders rock side to side
     // Weight shift: she holds a stance, then shifts at a random moment; locked to one side during a leg gesture.
@@ -1362,9 +1558,9 @@ function frame(now = 0) {
     if (neck) neck.rotation.set(-look.y * 0.1 * lw + wobble(t * 0.9, 11) * 0.015, look.x * 0.15 * lw, wobble(t * 0.8, 12) * 0.012);
     if (head) {
       head.rotation.set(
-        -look.y * 0.15 * lw - 0.12 * paceW + drinkHead + postHX + wobble(t * 0.9, 1) * 0.025 + nod + 0.02 * paceAmpW * Math.sin(2 * pace.phase),   // dips a little while pacing
-        look.x * 0.25 * lw + postHY + wobble(t * 0.8, 2) * 0.04 - drinkTurn * DRINK_TUNE.headTurn,   // turns towards her right to drink
-        wobble(t * 0.7, 3) * 0.03 + (state === 'thinking' ? 0.08 : 0) + sway * 0.08 + postHZ - drinkTilt * DRINK_TUNE.headTilt // head tilts with the sway; towards her right shoulder to drink
+        -look.y * 0.15 * lw - 0.12 * paceW + drinkHead + inspHead + postHX + wobble(t * 0.9, 1) * 0.025 + nod + 0.02 * paceAmpW * Math.sin(2 * pace.phase),   // dips a little while pacing
+        look.x * 0.25 * lw + postHY + wobble(t * 0.8, 2) * 0.04 - drinkTurn * DRINK_TUNE.headTurn + inspTurn * 0.18,   // turns towards her right to drink
+        wobble(t * 0.7, 3) * 0.03 + (state === 'thinking' ? 0.08 : 0) + sway * 0.08 + postHZ - drinkTilt * DRINK_TUNE.headTilt + inspTilt * METER_TUNE.headTilt // head tilts with the sway; towards her right shoulder to drink
       );
     }
 
@@ -1382,7 +1578,7 @@ function frame(now = 0) {
       const cur = armCur[side] || (armCur[side] = { ...NEUTRAL });
       const sp = armSpr[side] || (armSpr[side] = Object.fromEntries(PKEYS.map((key) => [key, { x: NEUTRAL[key], v: 0 }])));
       const tgt = armTarget(side, t);
-      const quick = armCh.name === 'hair' ? 2.2 : armCh.name === 'armswing' ? 3 : armCh.name === 'drink' ? 2 : 1;   // keyframed gestures chase faster
+      const quick = armCh.name === 'hair' ? 2.2 : armCh.name === 'armswing' ? 3 : armCh.name === 'drink' || armCh.name === 'inspect' ? 2 : 1;   // keyframed gestures chase faster
       for (const key of PKEYS) cur[key] = springStep(sp[key], tgt[key] ?? cur[key], dt, ARM_OMEGA[key] * quick, 0.72);
       if (sh) sh.rotation.z = (gestureData.shrugSign[side] || -s) * (cur.shrug + (0.5 + 0.5 * breath) * 0.012);   // lifts with the arm, and a little on each breath in
       if (up) up.rotation.set(cur.fwd + wobble(t * 0.8, 13 + sd) * 0.02, cur.twist, s * cur.lower + s * (Math.sin(breathPhase + ph) * 0.012 + shift * 0.01 + wobble(t * 0.7, 15 + sd) * 0.015));
@@ -1402,6 +1598,9 @@ function frame(now = 0) {
       0.8 - eye.y * 0.9 * lw - 0.12 * paceW,
       3 * (1 - paceW * Math.abs(faceX))
     );
+    if (meterRoot && inspW > 0.01) {          // her eyes on the meter while she holds it
+      gaze.position.lerp(meterRoot.getWorldPosition(new THREE.Vector3()), Math.min(1, inspW * meterVis));
+    }
 
     const em = vrm.expressionManager;
     if (em) {
@@ -1422,7 +1621,11 @@ function frame(now = 0) {
       em.setValue('ih', syll * 0.15 * vowel(35));
       em.setValue('ou', syll * 0.15 * vowel(36));
       em.setValue('happy', Math.max(0.25 * mouthAmp, 0.35 * swingAmp, 0.15 * paceW, 0.5 * drinkSmile) + 0.06 * Math.max(0, wobble(t * 0.1, 51)));
-      em.setValue('relaxed', 0.12 + 0.08 * wobble(t * 0.15, 50));   // a faint, slowly drifting expression
+      em.setValue('relaxed', (0.12 + 0.08 * wobble(t * 0.15, 50)) * (1 - inspPuzzle));   // a faint, slowly drifting expression
+      // Puzzled: a slight frown (brows drawn down) and, as she peers in, a flicker of surprise.
+      const P = METER_TUNE.puzzled;
+      em.setValue('angry', 0.35 * P * inspPuzzle * (0.85 + 0.15 * wobble(t * 0.5, 52)));
+      em.setValue('surprised', 0.5 * P * inspSurprise);
     }
     if (clips) {
       if (armCh.name !== 'clip' && clips.target > 0) clips.stop();   // a gesture or reply took over: blend back out

@@ -129,6 +129,16 @@ A good one: "Dr Pepper Can" by crow (@crow.bite) on Sketchfab, CC BY 4.0 (downlo
 Sketchfab login). CC BY means you must credit the creator if you share anything that shows it. Brand names are
 trademarks of their owners, so keep it to personal use on your own desktop.
 
+## The Divergence Meter
+
+Now and then she takes a Divergence Meter out of her coat pocket, holds it in both hands and turns it over,
+puzzled, then puts it away (right-click > **Play gesture** > **Look over the Divergence Meter** to see it now).
+It needs a model named like `divergence_meter.glb` in `models/props`; without one she skips this gesture.
+How she holds it, and how often, is in `METER_TUNE` and `INSPECT_EVERY` in `renderer/tuning.js`.
+
+The one used here is "DivergenceMeter - Steins;Gate" by giuseppegamer1 on Sketchfab, CC BY-NC 4.0 (credit the
+author, no commercial use). It is not in this repository or the public builds.
+
 ## Tweaking the look and feel
 
 Open `renderer/tuning.js`, change a number, save, and restart the app:
@@ -259,4 +269,5 @@ repository can send updates to every copy.
 
 ## Credits
 
+- Optional prop: "DivergenceMeter - Steins;Gate" by giuseppegamer1, CC BY-NC 4.0, https://sketchfab.com/3d-models/divergencemeter-steinsgate-344a1e2d0ff44ca99357a7333ed75ba7
 - Optional prop: "Dr Pepper Can" by crow (@crow.bite), CC BY 4.0, https://sketchfab.com/3d-models/dr-pepper-can-a9365fed61d3495e8c5bd3f541dda0d2
