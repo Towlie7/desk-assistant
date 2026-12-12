@@ -17,7 +17,7 @@ function rig(o = {}) {
     engine: c.engine, picker: createPicker(), now, random: () => c.rnd, log: () => {}, aiTimeout: 50,
     busyCheck: async () => { c.busyCalls++; return typeof c.busy === 'function' ? c.busy(c.busyCalls) : c.busy; },
     ask: async (req) => { c.asked.push(req); return c.ai ? c.ai(c) : '[smug] From the AI.'; },
-    getSettings: () => c.settings, getFacts: () => 'FACTS', getInput: () => ({ idle: 4, locked: false }),
+    ...(c.mode ? { getMode: () => c.mode } : {}), getSettings: () => c.settings, getFacts: () => 'FACTS', getInput: () => ({ idle: 4, locked: false }),
     show: async (line) => { c.shown.push(line); return c.showOk; }, save: (s) => c.saved.push(s)
   });
   return c;
@@ -187,4 +187,15 @@ test('a line that was waiting, or still being written, when she had to forget is
   await writing.r.tick();
   assert.ok(builtIn.has(writing.shown[0].text));
   assert.ok(!JSON.stringify(writing.saved.at(-1)).includes('Miso'));
+});
+
+test('her mode decides the manner for the AI and the built-in lines', async () => {
+  const { LINE_SETS } = require('../reactions/lines.js');
+  const inSet = (pool, text) => LINE_SETS.focus[pool].some((l) => l.text === text);
+  const mode = { manner: 'MANNER', set: 'focus' };
+  const a = rig({ mode }); await a.r.tick();
+  assert.ok(a.asked[0].system.fixed.includes('MANNER'));
+  const b = rig({ mode, rnd: 0.2 }); await b.r.tick();
+  assert.ok(inSet('back', b.shown[0].text));
+  assert.ok(inSet('drag', b.r.touch('drag', false).line.text));
 });

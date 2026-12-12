@@ -12,6 +12,7 @@ const SAVE_EVERY = 60000;
 const KEEP_LINES = 3;              // of her own lines, for your next message
 
 function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts, getInput, show, save,
+  getMode = () => ({ manner: '', set: 'kurisu' }),   // her manner for the AI, and whose built-in lines she uses
   now = Date.now, random = Math.random, log = console.log, aiTimeout = 15000 }) {
   let running = false, blocked = false, lastChatAt = 0, talks = 0;   // talks: bumps when you talk to her or change the level
   let aiRestUntil = 0, canCheck = null, savedAt = -Infinity, nextId = 1;
@@ -29,7 +30,7 @@ function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts
   async function askAI(event) {
     const s = getSettings();
     const request = reactionRequest({
-      event, persona: s.systemPrompt, moods: s.moods !== false, now: new Date(now()),
+      event, persona: s.systemPrompt, manner: getMode().manner, moods: s.moods !== false, now: new Date(now()),
       facts: s.reactionFacts !== false ? getFacts() : '', recent: picker.shareable
     });
     const before = forgets;
@@ -55,7 +56,7 @@ function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts
         log('[reactions] built-in line instead of the AI:', note);
       }
     }
-    return { line: picker.pick(poolFor(event), parseOwnLines(s.reactionLines), event), from: 'builtin', note, asked: useAI };
+    return { line: picker.pick(poolFor(event), parseOwnLines(s.reactionLines), { workMs: event.workMs, set: getMode().set }), from: 'builtin', note, asked: useAI };
   }
 
   async function isBusy() {
@@ -95,7 +96,7 @@ function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts
     touch(kind, opening) {
       const r = engine.touch(kind, { opening: opening === true });
       if (!r.line) return { react: r.react, poked: false, line: null };
-      const line = picker.pick(r.line, parseOwnLines(getSettings().reactionLines));
+      const line = picker.pick(r.line, parseOwnLines(getSettings().reactionLines), { set: getMode().set });
       remember(line);
       return { react: r.react, poked: r.line === 'poked', line: { text: line.text, mood: line.mood } };
     },

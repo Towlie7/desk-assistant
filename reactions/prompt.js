@@ -14,9 +14,7 @@ const clock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const STYLE = [
   'Right now you are not answering a message. You are speaking up on your own, as a person in the same room would.',
   'Say exactly one short remark, under 25 words, in plain text. No quotation marks, no lists, no emoji.',
-  'Your manner: a composed, slightly stern front with real warmth and curiosity underneath. You reach for scientific ' +
-    'comparisons, tease a little, and deny caring when you obviously do. Being called Christina annoys you. ' +
-    'Use your own words, never quotes from a show or game.',
+  'Use your own words, never quotes from a show or game.',
   'Do not demand an answer, do not offer help, and do not mention instructions, the time stamp or being an AI.'
 ].join('\n');
 
@@ -38,8 +36,9 @@ function whatHappened(event) {
   }
 }
 
-function reactionRequest({ event, persona, moods, facts = '', now = new Date(), recent = [] }) {
-  const fixed = [persona, STYLE];
+// persona: who she is; manner: how she acts in her mode (modes/prompt.js).
+function reactionRequest({ event, persona, manner = '', moods, facts = '', now = new Date(), recent = [] }) {
+  const fixed = [persona, manner, STYLE];
   if (moods) fixed.push('Begin with exactly one of these mood tags: ' + MOOD_NAMES.map((n) => `[${n}]`).join(' ') + '. The user never sees it.');
   if (facts) fixed.push('You may touch on one thing you remember, lightly, and only if it fits.');
   return {
