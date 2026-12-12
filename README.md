@@ -75,8 +75,26 @@ provider's terms before sharing anything private.
 ### Voice
 
 Off by default. Turn on **Speak replies aloud** in Settings or the right-click menu, then pick a
-voice, pitch and speed (use **Test voice** to try them). The voices come from Windows; add more under
+voice, pitch and speed (use **Test voice** to try them). The Windows voices work right away; add more under
 Settings > Time & language > Speech.
+
+**Natural voice (optional).** A much more human voice that runs entirely on your PC; nothing she says is sent
+anywhere. In **Settings > Voice**, under **Natural voice**:
+
+1. Pick what runs it: **Graphics card** (about 340 MB, the fastest) or **CPU** (about 107 MB, works on any PC).
+2. Optionally choose an **install location** with **Change…**. The files go in a `Makise Speech` folder there
+   (default: `%APPDATA%\desk-assistant\speech`). Changing it later moves them.
+3. Press **Download & install**, then pick one of the 28 voices in the voice list and press **Save**.
+
+It speaks English. The first reply after starting her, or after 10 quiet minutes, takes a few seconds longer while
+the voice loads, and she may freeze for half a second as it does. If the voice ever fails, she carries on with a
+Windows voice. **Remove** deletes the files again.
+
+**Her mouth** forms the vowels she is actually saying and closes on m, b and p. With the natural voice the timing
+is exact. With a Windows voice each word starts on time and the shapes are guessed from its spelling. Plain
+`.glb` models without mouth shapes just speak.
+
+The voice is [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0), downloaded from Hugging Face.
 
 ### Talking to her (voice input)
 
@@ -323,5 +341,10 @@ repository can send updates to every copy.
 
 ## Credits
 
+- Natural voice: [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad (Apache 2.0), run by
+  [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) by Microsoft (MIT)
+- Pronunciation: the English module of [HeadTTS](https://github.com/met4citizen/HeadTTS) by Mika Suominen (MIT),
+  with data from the [CMU Pronouncing Dictionary](http://www.speech.cs.cmu.edu/cgi-bin/cmudict) by Carnegie Mellon
+  University (BSD)
 - Optional prop: "DivergenceMeter - Steins;Gate" by giuseppegamer1, CC BY-NC 4.0, https://sketchfab.com/3d-models/divergencemeter-steinsgate-344a1e2d0ff44ca99357a7333ed75ba7
 - Optional prop: "Dr Pepper Can" by crow (@crow.bite), CC BY 4.0, https://sketchfab.com/3d-models/dr-pepper-can-a9365fed61d3495e8c5bd3f541dda0d2
