@@ -26,6 +26,7 @@ const { ownLinesNote } = require('./reactions/prompt');
 const { createBusyCheck } = require('./reactions/busy');
 const { createStore } = require('./reactions/store');
 const { createReactions } = require('./reactions');
+const { gripOf, dragBounds } = require('./reactions/drag');
 const { claudeRequest, trimmedHistory, usageLine } = require('./chat/claude');
 const { createVoiceInstaller, silentWav, hasNvidiaGpu, SPEECH_KIND } = require('./voice/installer');
 const speechCatalog = require('./voice/speech-catalog');
@@ -127,6 +128,7 @@ let settings = { ...DEFAULTS };
 let win = null;
 let winSize = null;     // current window size, so dragging never changes it
 let expanded = false;   // is the chat open?
+let bubbleHeight = 0;   // room above her for a speech bubble (only while the chat is closed)
 let settingsWin = null; // the settings window, open beside her
 let settingsSide = 'left';
 let history = [];
@@ -290,7 +292,15 @@ function applyWindowSize() {
   if (!win || win.isDestroyed()) return;
   const size = sizeFor(expanded);
   const b = win.getBounds();
+  if (dragOffset) {          // in your hand: keep her under the cursor, whatever the edges say
+    if (!expanded) size.height += bubbleHeight;
+    winSize = size;
+    dragTo();
+    return;
+  }
   const wa = screen.getDisplayMatching(b).workArea;
+  // As much of the bubble's room as there is above her; the page lets it overlap her for the rest.
+  if (!expanded) size.height += Math.max(0, Math.min(bubbleHeight, b.y + b.height - size.height - wa.y));
   let x = b.x + b.width - size.width;
   let y = b.y + b.height - size.height;
   x = Math.min(Math.max(x, wa.x), Math.max(wa.x, wa.x + wa.width - size.width));
@@ -339,6 +349,7 @@ function moveToDisplay(d) {
     height: size.height
   });
   winSize = size;
+  if (bubbleHeight) applyWindowSize();
   rememberPosition();
   pushSettings();
 }
@@ -378,14 +389,11 @@ function startPosition(size) {
 let dragOffset = null;
 function beginDrag() {
   if (!win || win.isDestroyed()) return;
-  const p = screen.getCursorScreenPoint();
-  const b = win.getBounds();
-  dragOffset = { x: p.x - b.x, y: p.y - b.y };
+  dragOffset = gripOf(screen.getCursorScreenPoint(), win.getBounds());
 }
 function dragTo() {
   if (!win || win.isDestroyed() || !dragOffset) return;
-  const p = screen.getCursorScreenPoint();
-  setWindowBounds({ x: p.x - dragOffset.x, y: p.y - dragOffset.y, width: winSize.width, height: winSize.height });
+  setWindowBounds(dragBounds(screen.getCursorScreenPoint(), dragOffset, winSize));
 }
 function endDrag() {
   if (!dragOffset) return;
@@ -415,6 +423,7 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.on('closed', () => { win = null; });
+  win.webContents.on('did-finish-load', () => { bubbleHeight = 0; reactions().setPageBlocked(false); });   // a fresh page has no bubble
   applyWindowSize();     // fit the size to the monitor she starts on
   win.loadURL('app://local/renderer/index.html');
 }
@@ -1645,6 +1654,13 @@ ipcMain.handle('reactions:status', () => reactions().status());
 ipcMain.on('window:setExpanded', (_e, open) => {
   expanded = !!open;
   applyWindowSize();
+});
+
+ipcMain.on('window:setBubble', (_e, height) => {
+  const h = Math.min(400, Math.max(0, Math.round(Number(height)) || 0));
+  if (h === bubbleHeight) return;
+  bubbleHeight = h;
+  if (!expanded) applyWindowSize();
 });
 
 // While the mouse is over empty space around her, clicks go to whatever is underneath the window.

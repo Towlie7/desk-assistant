@@ -91,10 +91,10 @@ function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts
     },
     touch(kind, opening) {
       const r = engine.touch(kind, { opening: opening === true });
-      if (!r.line) return { react: r.react, line: null };
+      if (!r.line) return { react: r.react, poked: false, line: null };
       const line = picker.pick(r.line, parseOwnLines(getSettings().reactionLines));
       remember(line);
-      return { react: r.react, line: { text: line.text, mood: line.mood } };
+      return { react: r.react, poked: r.line === 'poked', line: { text: line.text, mood: line.mood } };
     },
     // The button in Settings: no limits, and it says why the AI was not used.
     async sayNow() {

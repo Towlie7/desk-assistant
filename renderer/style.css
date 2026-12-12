@@ -7,7 +7,7 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 [hidden] { display: none !important; }
-#app { height: 100%; display: flex; flex-direction: column; justify-content: flex-end; }
+#app { position: relative; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; }
 
 #stage { height: var(--stage-h, 420px); flex: none; cursor: grab; touch-action: none; user-select: none; }
 #stage.dragging { cursor: grabbing; }
@@ -54,6 +54,25 @@ button.quiet { background: transparent; color: var(--muted); }
 button.quiet:hover { background: var(--accent-soft); color: var(--text); }
 button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 #inputRow button.icon { padding: 7px 9px; font-size: 17px; line-height: 1; }
+
+/* ---------------------------------------------------------------- speech bubble
+   What she says on her own while the chat is closed. Her window grows upwards to make room; at the top of the
+   screen, where it cannot, the bubble slides down over her instead (the max()). --bubble-h is set by the page. */
+#bubble {
+  position: absolute; left: 10px; right: 10px; margin: 0 auto; width: fit-content; max-width: 320px;
+  top: max(0px, calc(100% - var(--stage-h, 420px) - var(--bubble-h, 90px)));
+  padding: 8px 13px 9px; cursor: pointer; overflow-wrap: anywhere;
+  background: var(--bg); color: var(--text);
+  border: 1px solid var(--line-2); border-radius: var(--r-panel);
+  animation: bubbleIn 0.22s 0.06s cubic-bezier(.2, .8, .2, 1) backwards;
+}
+#bubble .who { display: block; font: var(--font-name); color: var(--name); margin-bottom: 2px; }
+#bubble::after {
+  content: ""; position: absolute; left: 50%; bottom: -7px; width: 12px; height: 12px; margin-left: -6px;
+  background: inherit; border: solid var(--line-2); border-width: 0 1px 1px 0; transform: rotate(45deg);
+}
+@keyframes bubbleIn { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { #bubble { animation: none; } }
 
 /* theme-only parts, hidden unless their theme turns them on */
 #meter, #voice, #note { display: none; }
