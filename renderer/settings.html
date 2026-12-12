@@ -83,11 +83,62 @@
         </section>
 
         <!-- Personality -->
-        <section class="page fill" data-page="persona" data-title="Personality" data-sub="How she thinks of herself and talks to you. Sent with every message.">
-          <label class="field grow"><span class="label">Personality prompt</span>
-            <textarea id="s-prompt" spellcheck="true"></textarea>
-            <small id="s-promptcount"></small>
-          </label>
+        <section class="page" data-page="persona" data-title="Personality" data-sub="Who she is, and how she acts. Switch here, in her menu, or by asking her.">
+          <div class="card">
+            <label class="field"><span class="label">Who she is <em>in every personality, sent with every message</em></span>
+              <textarea id="s-prompt" rows="4" maxlength="4000" spellcheck="true"></textarea>
+            </label>
+            <div class="actions">
+              <button id="p-corereset" class="ghost" type="button">Reset to original</button>
+              <small id="s-promptcount"></small>
+            </div>
+          </div>
+          <div id="p-modes" class="tiles" role="radiogroup" aria-label="Personalities"></div>
+          <div class="card">
+            <div class="actions">
+              <button id="p-use" class="primary" type="button">Use this one</button>
+              <small id="p-usehint"></small>
+            </div>
+            <label class="field"><span class="label">Name</span>
+              <input id="p-name" type="text" maxlength="30" autocomplete="off" spellcheck="false">
+            </label>
+            <label class="field"><span class="label">How she acts <output id="p-count"></output></span>
+              <textarea id="p-manner" rows="6" maxlength="2000" spellcheck="true"></textarea>
+            </label>
+            <div class="grid2">
+              <label class="field"><span class="label">Speaks up on her own</span>
+                <select id="p-speaks"><option value="usual">As usual</option><option value="off">Off</option><option value="quiet">Quiet</option><option value="normal">Normal</option><option value="chatty">Chatty</option></select>
+              </label>
+              <label class="field"><span class="label">Gestures</span>
+                <select id="p-gestures"><option value="calm">Calm</option><option value="normal">Normal</option><option value="lively">Lively</option></select>
+              </label>
+            </div>
+            <div class="field"><span class="label">Leans towards</span><div id="p-leans" class="chips" role="group" aria-label="Moods she leans towards"></div></div>
+            <div class="field"><span class="label">Rarely shows</span><div id="p-rare" class="chips" role="group" aria-label="Moods she rarely shows"></div></div>
+            <label class="switchrow">
+              <span><b>Use a different voice</b><small>Off: the voice from the Voice page.</small></span>
+              <input id="p-voiceon" type="checkbox" class="switch">
+            </label>
+            <div id="p-voice" class="field">
+              <label class="field"><span class="label">Voice</span>
+                <select id="p-voicename"></select>
+              </label>
+              <div class="grid2">
+                <label class="field"><span class="label">Pitch <output id="po-pitch"></output></span>
+                  <input id="p-pitch" type="range" min="0.6" max="1.6" step="0.05">
+                  <small id="p-pitchhint" hidden>Natural voices have a fixed pitch.</small>
+                </label>
+                <label class="field"><span class="label">Speed <output id="po-rate"></output></span>
+                  <input id="p-rate" type="range" min="0.7" max="1.5" step="0.05">
+                </label>
+              </div>
+              <div class="actions"><button id="p-testvoice" class="ghost" type="button"><svg><use href="#i-play"/></svg>Test voice</button></div>
+            </div>
+            <div class="actions">
+              <button id="p-reset" class="ghost" type="button">Reset to original</button>
+              <button id="p-delete" class="ghost danger" type="button">Delete</button>
+            </div>
+          </div>
         </section>
 
         <!-- Voice -->
