@@ -33,3 +33,15 @@ test('modes are found by name, written loosely', () => {
   assert.equal(findMode('study-buddy', allModes({})), 'study');
   for (const n of ['', 'mode', 'Evil', null]) assert.equal(findMode(n, allModes({})), null);
 });
+
+test('a mode named "Deep work mode" is also found as "deep work"', () => {
+  const modes = [...allModes({}), own('Deep work mode')];
+  for (const t of ['switch to deep work', 'deep work mode', 'switch to deep work mode']) assert.equal(matchModeCommand(t, modes), 'own-a', t);
+  assert.equal(findMode('Deep work', modes), 'own-a');
+});
+
+test('an exact name goes before one that only differs by "mode"', () => {
+  const modes = [own('Focus mode'), ...allModes({})];
+  assert.equal(findMode('focus', modes), 'focus');
+  assert.equal(findMode('focus mode', modes), 'own-a');
+});

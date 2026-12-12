@@ -1441,6 +1441,7 @@ ipcMain.handle('chat:send', async (e, text) => {
       return { text: tools.text, ops: mem.ops, recall, lookups: found, actions: tools.actions, mode: tools.mode };
     };
     let reply = await ask(systemText(cfg, mode));
+    let asked = reply.mode;                       // a mode she switches to, from before she looked anything up
     const ops = allowedOps(reply.ops, text0);
     let forced = false;
     if (reply.recall || reply.lookups.length) {   // she asked to look something up: get it, then ask again once
@@ -1469,6 +1470,8 @@ ipcMain.handle('chat:send', async (e, text) => {
         throw err;
       }
       ops.push(...allowedOps(reply.ops, text0));
+      // Not after reading the screen or the clipboard: text found there must not decide how she acts.
+      if (reply.mode && !forced) asked = reply.mode;
     }
     const answer = reply.text;
     let noted = [];
@@ -1484,10 +1487,9 @@ ipcMain.handle('chat:send', async (e, text) => {
         console.warn('[memory] could not save:', err.message);
       }
     }
-    // She switches her mode from the next reply on. Not after reading the screen or the clipboard: text found
-    // there must not decide how she acts.
-    if (epoch === chatEpoch && reply.mode && !forced) {
-      const next = findMode(reply.mode, allModes(settings));
+    // She switches her mode from the next reply on.
+    if (epoch === chatEpoch && asked) {
+      const next = findMode(asked, allModes(settings));
       if (next !== settings.mode) switchTo(next);
     }
     // Actions run after the reply, and only ever from a reply to a message the user sent (this handler).

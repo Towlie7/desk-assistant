@@ -207,16 +207,23 @@
 
   // ---------------------------------------------------------------- voice
   let sstatus = await window.api.speechStatus();   // her natural voice: what is installed
-  function fillVoices() {
-    fillVoiceList($('s-voicename'), settings.voiceName || '');
-    fillVoiceList($('p-voicename'), '');
-    showModeVoice();
+  // The usual voice as chosen, also while it is not in the list yet: Windows may list its voices late.
+  let usualVoice = settings.voiceName || '';
+  function showUsualVoice(name = usualVoice) {
+    usualVoice = name;
+    $('s-voicename').value = name;
+    if ($('s-voicename').selectedIndex < 0) $('s-voicename').value = '';
     showPitch();
   }
-  function fillVoiceList(sel, first) {
+  function fillVoices() {
+    fillVoiceList($('s-voicename'));
+    fillVoiceList($('p-voicename'));
+    showUsualVoice();
+    showModeVoice();
+  }
+  function fillVoiceList(sel) {
     const voices = 'speechSynthesis' in window ? speechSynthesis.getVoices() : [];
     const isEn = (v) => /^en[-_]/i.test(v.lang);
-    const keep = sel.options.length ? sel.value : first;
     sel.innerHTML = '';
     const auto = document.createElement('option');
     auto.value = '';
@@ -240,8 +247,6 @@
       o.textContent = v.name + ' (' + v.lang + ')';
       list.appendChild(o);
     });
-    sel.value = keep;
-    if (sel.selectedIndex < 0) sel.value = '';   // a voice that is gone (its files were removed)
   }
   function showPitch() {
     for (const p of ['s', 'p']) {          // the usual voice, and the one of the mode being edited
@@ -250,7 +255,7 @@
       $(p + '-pitchhint').hidden = !natural;
     }
   }
-  $('s-voicename').addEventListener('change', showPitch);
+  $('s-voicename').addEventListener('change', () => showUsualVoice($('s-voicename').value));
   if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = fillVoices;
 
   $('s-testvoice').addEventListener('click', () => {
@@ -414,8 +419,7 @@
     showSpeech(await window.api.speechStatus());
     if (res && res.error) { $('sp-status').textContent = res.error === 'cancelled' ? 'Cancelled. Nothing was installed.' : res.error; return; }
     settings = await window.api.getSettings();
-    $('s-voicename').value = settings.voiceName || '';
-    showPitch();
+    showUsualVoice(settings.voiceName || '');
   }
   $('sp-install').addEventListener('click', async () => {
     $('sp-status').dataset.step = 'Starting…';
@@ -540,9 +544,7 @@
     loadModes();
     $('s-voice').checked = !!settings.voiceEnabled;
     fillVoices();
-    $('s-voicename').value = settings.voiceName || '';
-    if ($('s-voicename').selectedIndex < 0) $('s-voicename').value = '';
-    showPitch();
+    showUsualVoice(settings.voiceName || '');
     if (!document.querySelector('input[name=sp-engine]:checked')) pickSpeech(sstatus.state === 'ready' ? sstatus.engine : (webgpu ? 'gpu' : 'cpu'));
     showSpeech(sstatus);
     $('s-pitch').value = settings.voicePitch || 1.1;
@@ -789,7 +791,7 @@
         systemPrompt: $('s-prompt').value,
         modes: editor.list,          // not the one in use: that is switched by itself, so Save cannot undo it
         voiceEnabled: $('s-voice').checked,
-        voiceName: $('s-voicename').value,
+        voiceName: usualVoice,
         voicePitch: Number($('s-pitch').value) || 1.1,
         voiceRate: Number($('s-rate').value) || 1.05,
         voiceInput: $('vi-on').checked && vstatus.state === 'ready',

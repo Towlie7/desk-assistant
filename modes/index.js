@@ -92,7 +92,7 @@ function effective(settings) {
 // Settings from before there were modes: what to change in them. An edited prompt keeps working as it did, in a
 // mode without a manner of its own.
 function migrateModes(saved) {
-  if (saved.mode !== undefined || typeof saved.systemPrompt !== 'string') return {};
+  if (saved.mode !== undefined || saved.ownModes !== undefined || saved.modeEdits !== undefined || typeof saved.systemPrompt !== 'string') return {};
   if (saved.systemPrompt === OLD_DEFAULT_PROMPT) return { systemPrompt: CORE_PROMPT, mode: 'kurisu' };
   return {
     mode: 'own-before',

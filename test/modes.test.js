@@ -93,3 +93,10 @@ test('moods picked again in another order are not a change', () => {
   list[1] = { ...list[1], leans: ['curious', 'happy'] };
   assert.deepEqual(splitModes(list).modeEdits, {});
 });
+
+test('updating never replaces modes that are already there', () => {
+  for (const more of [{ ownModes: [{ id: 'own-a', name: 'Mine' }] }, { modeEdits: { focus: { name: 'Work' } } }]) {
+    const p = migrateModes({ systemPrompt: 'P', ...more });
+    assert.deepEqual([p.ownModes, p.modeEdits], [undefined, undefined]);
+  }
+});

@@ -14,7 +14,7 @@ import { createSendQueue } from './voice/queue.js';
 import { parseReply, createTagStripper } from './mood/tags.js';
 import { guessMood } from './mood/guess.js';
 import { tuneGestures } from './mood/liveliness.js';
-import { chooseVoice } from './speech/voice-choice.js';
+import { chooseVoice, windowsVoice } from './speech/voice-choice.js';
 import { createSectionSpeaker } from './mood/speaker.js';
 import { createSpeechEngine } from './speech/engine.js';
 import { createNaturalSynth } from './speech/natural.js';
@@ -1971,12 +1971,8 @@ function pickDefaultVoice(voices) {
 }
 function getVoice() {
   const voices = speechSynthesis.getVoices();
-  if (chosen.name) {
-    const name = chosen.name.startsWith('kokoro:') ? settings.voiceNameBefore : chosen.name;
-    const v = voices.find((x) => x.name === name);
-    if (v) return v;
-  }
-  return pickDefaultVoice(voices);
+  const name = windowsVoice(chosen.name, settings.voiceName || '', settings.voiceNameBefore || '');
+  return (name && voices.find((x) => x.name === name)) || pickDefaultVoice(voices);
 }
 
 // A reply is spoken one mood section at a time (mood/speaker.js), so each mood starts with its words.
