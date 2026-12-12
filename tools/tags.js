@@ -4,6 +4,7 @@
 //   [open site: URL]     [open app: NAME]     [open file: PATH]    [copy: TEXT]
 // Lookups, only at the very start of a reply, before any visible text (like [recall:]):
 //   [look: screen]   [clipboard]   [weather]   [weather: CITY]
+// Switching her mode, anywhere in a reply (modes/prompt.js asks for it):   [mode: Gentle]
 // Also removed: a time stamp like [Thu 14:32] she might copy from the user's messages.
 // Memory and tool tags are removed in the main process by one stripper, so the page only ever sees mood tags.
 
@@ -17,11 +18,12 @@ const TOOL_TAG = new RegExp('\\[\\s*(?:' +
   '|(clipboard)' +                                               // 6
   '|(weather)(?:\\s*:\\s*([^\\]]*?))?' +                         // 7, 8
   '|((?:' + DAYS.join('|') + ')\\s+\\d{1,2}:\\d{2})' +           // 9
+  '|mode\\s*:\\s*([^\\]]*?)' +                                  // 10
   ')\\s*\\]', 'gi');
 
 const MAX_ACTIONS = 3;
 const MAX_HOLD = 4200;    // an unclosed "[copy: ..." longer than this is just text
-const TOOL_TAG_NAMES = ['timer', 'remind', 'cancel', 'copy', 'open', 'look', 'clipboard', 'weather'];
+const TOOL_TAG_NAMES = ['timer', 'remind', 'cancel', 'copy', 'open', 'look', 'clipboard', 'weather', 'mode'];
 const OPEN_KINDS = { site: 'openSite', app: 'openApp', file: 'openFile' };
 
 function splitBar(body) {
@@ -32,7 +34,7 @@ function splitBar(body) {
 function parseToolTags(text) {
   text = String(text);
   const actions = [], lookups = [];
-  let m;
+  let mode = null, m;
   TOOL_TAG.lastIndex = 0;
   while ((m = TOOL_TAG.exec(text))) {
     const early = !hasVisible(text.slice(0, m.index));
@@ -51,12 +53,15 @@ function parseToolTags(text) {
       if (early) lookups.push({ tool: 'clipboardRead' });
     } else if (m[7]) {
       if (early) lookups.push(m[8] && m[8].trim() ? { tool: 'weather', city: m[8].trim() } : { tool: 'weather' });
+    } else if (m[10]) {
+      mode = m[10].trim() || mode;
     }
   }
   return {
     text: text.replace(TOOL_TAG, ''),
     actions: actions.slice(0, MAX_ACTIONS),
     lookups,
+    mode,
     dropped: Math.max(0, actions.length - MAX_ACTIONS)
   };
 }

@@ -90,3 +90,18 @@ test('a long copy is held until it closes', () => {
   const { outs, end } = run(['Here. [copy: ' + long.slice(0, 1500), long.slice(1500), '] Done']);
   assert.equal(outs.join('') + end, 'Here.  Done');
 });
+
+test('the mode tag is read and hidden', () => {
+  const r = parseToolTags('[happy] Sure. [mode: Gentle]');
+  assert.deepEqual([r.mode, r.text, r.actions], ['Gentle', '[happy] Sure. ', []]);
+  assert.equal(parseToolTags('[mode: Gentle] No, wait. [Mode: Study buddy ]').mode, 'Study buddy');
+  assert.equal(parseToolTags('Hello.').mode, null);
+  assert.equal(parseToolTags('See [model: x].').text, 'See [model: x].');
+});
+
+test('the mode tag never shows while the reply streams in', () => {
+  const st = createHiddenTagStripper();
+  let out = '';
+  for (const c of 'Sure. [mode: Gentle] Better?') { out += st.push(c); assert.ok(!/\[/.test(out), out); }
+  assert.equal(out + st.end(), 'Sure.  Better?');
+});
