@@ -103,6 +103,7 @@
             <div class="grid2">
               <label class="field"><span class="label">Pitch <output id="o-pitch"></output></span>
                 <input id="s-pitch" type="range" min="0.6" max="1.6" step="0.05">
+                <small id="s-pitchhint" hidden>Natural voices have a fixed pitch.</small>
               </label>
               <label class="field"><span class="label">Speed <output id="o-rate"></output></span>
                 <input id="s-rate" type="range" min="0.7" max="1.5" step="0.05">
@@ -112,6 +113,39 @@
               <button id="s-testvoice" class="ghost" type="button"><svg><use href="#i-play"/></svg>Test voice</button>
               <small>Plays with the settings above, without saving them.</small>
             </div>
+          </div>
+
+          <!-- Natural voice: text-to-speech on this PC, installed on request -->
+          <div class="card status-card">
+            <div class="grow">
+              <b>Natural voice</b>
+              <small id="sp-status"></small>
+              <div id="sp-progress" class="progress" hidden><i></i></div>
+            </div>
+            <div class="actions">
+              <button id="sp-install" class="primary" type="button">Download &amp; install</button>
+              <button id="sp-cancel" class="ghost" type="button" hidden>Cancel</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="field"><span class="label">Runs on</span>
+              <div class="seg" role="radiogroup" aria-label="Natural voice runs on">
+                <label><input type="radio" name="sp-engine" value="gpu"><span id="sp-gpulabel">Graphics card</span></label>
+                <label><input type="radio" name="sp-engine" value="cpu"><span id="sp-cpulabel">CPU</span></label>
+              </div>
+              <small id="sp-enginehint"></small>
+            </div>
+            <div class="field"><span class="label">Install location</span>
+              <div class="pathrow">
+                <input id="sp-dir" type="text" readonly tabindex="-1">
+                <button id="sp-choosedir" class="ghost" type="button">Change…</button>
+              </div>
+              <small>Her speech files go in a "Makise Speech" folder there. Changing it moves them.</small>
+            </div>
+          </div>
+          <div id="sp-removecard" class="card row-card">
+            <div><b>Remove natural voice</b><small id="sp-removehint"></small></div>
+            <button id="sp-remove" class="ghost danger" type="button">Remove</button>
           </div>
 
           <!-- Voice input: speech-to-text on this PC, installed on request -->
