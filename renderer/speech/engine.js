@@ -2,7 +2,7 @@
 // sentences, and stops it after a while without any, which frees its memory.
 
 export function createSpeechEngine({ makeWorker, idleMs = 600000 }) {
-  let worker = null, loaded = null, opts = null;   // loaded: { promise, resolve, reject } of the current worker
+  let worker = null, loaded = null, opts = null, ready = false;   // loaded: { promise, resolve, reject } of the current worker
   let nextId = 1, idleTimer = 0;
   const waiting = new Map();                       // id -> { resolve, reject }
 
@@ -17,6 +17,7 @@ export function createSpeechEngine({ makeWorker, idleMs = 600000 }) {
     worker.onmessage = worker.onerror = null;
     worker.terminate();
     worker = null;
+    ready = false;
     loaded.reject(err);
     loaded = null;
     rejectWaiting(err);
@@ -35,12 +36,17 @@ export function createSpeechEngine({ makeWorker, idleMs = 600000 }) {
     l.promise.catch(() => {});                     // whoever waits for it handles it
     w.onerror = (e) => shutDown(new Error((e && e.message) || 'the voice engine stopped'));
     w.onmessage = ({ data }) => {
-      if (data.type === 'ready') { l.resolve(); restIfIdle(); return; }
+      if (data.type === 'ready') { ready = true; l.resolve(); restIfIdle(); return; }
       if (data.type === 'error') { shutDown(new Error(data.message)); return; }
       const req = waiting.get(data.id);
       if (!req) return;                            // cancelled meanwhile
       waiting.delete(data.id);
-      if (data.type === 'done') req.resolve(data.result); else req.reject(new Error(data.message));
+      if (data.type === 'done') req.resolve(data.result);
+      else {
+        req.reject(new Error(data.message));
+        // After a graphics reset it would fail for good: start afresh next time. (healthy: only the text was at fault.)
+        if (!data.healthy) { shutDown(new Error(data.message)); return; }
+      }
       restIfIdle();
     };
     w.postMessage({ type: 'load', opts });
@@ -73,5 +79,5 @@ export function createSpeechEngine({ makeWorker, idleMs = 600000 }) {
     restIfIdle();
   }
 
-  return { warm, synth, cancelAll, stop: () => shutDown(new Error('cancelled')) };
+  return { warm, synth, cancelAll, stop: () => shutDown(new Error('cancelled')), get ready() { return ready; } };
 }

@@ -209,3 +209,28 @@ test('a cancelled run stops waiting for its sentences', async () => {
   } finally { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; }
   assert.equal(late, false);
 });
+
+test('a slow computer with a running engine gets more time than one that cannot load it', async () => {
+  const t = setup({ firstMs: 20, readyMs: 400 });
+  t.engine.ready = true;
+  t.synth.speak(t.utter('a', 'One here.'));
+  await new Promise((r) => setTimeout(r, 80));
+  await settle();
+  assert.deepEqual(t.events, []);
+  await t.answer(0, 1);
+  assert.equal(t.played.length, 1);
+});
+
+test('a running engine that hangs is stopped, so the next reply gets a fresh one; a loading one is left alone', async () => {
+  for (const ready of [true, false]) {
+    const t = setup({ firstMs: 10, readyMs: 30 });
+    t.engine.ready = ready;
+    t.engine.stops = 0;
+    t.engine.stop = () => { t.engine.stops++; };
+    t.synth.speak(t.utter('a', 'One here.'));
+    await new Promise((r) => setTimeout(r, 90));
+    await settle();
+    assert.equal(t.events.length, 1);
+    assert.equal(t.engine.stops, ready ? 1 : 0);
+  }
+});

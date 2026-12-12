@@ -108,7 +108,7 @@
     auto.textContent = 'Automatic (best female English voice)';
     sel.appendChild(auto);
     let list = sel;
-    if (sstatus.state === 'ready') {
+    if (sstatus.voices.length) {               // also while switching engines: the old one still works
       const group = (label) => { const g = document.createElement('optgroup'); g.label = label; sel.appendChild(g); return g; };
       const natural = group('Natural');
       for (const v of sstatus.voices) {
@@ -254,7 +254,7 @@
   }
 
   function showSpeech(s) {
-    const voicesChanged = (s.state === 'ready') !== (sstatus.state === 'ready');
+    const voicesChanged = !!s.voices.length !== !!sstatus.voices.length;
     sstatus = s;
     const installing = s.state === 'installing';
     const ready = s.state === 'ready';

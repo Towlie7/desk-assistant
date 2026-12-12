@@ -1927,7 +1927,7 @@ window.api.on('speech:release', () => { stopSpeaking(); speechEngine.stop(); win
 // The id of the natural voice to use, or null for a Windows voice (also when its files are gone).
 function naturalVoice() {
   const name = settings.voiceName || '';
-  if (!name.startsWith('kokoro:') || speechFiles.state !== 'ready') return null;
+  if (!name.startsWith('kokoro:')) return null;
   const id = name.slice('kokoro:'.length);
   return speechFiles.voices.some((v) => v.id === id) ? id : null;
 }

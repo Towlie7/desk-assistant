@@ -107,14 +107,14 @@ test('a load that fails rejects warm and synth', async () => {
   await assert.rejects(s, /no adapter/);
 });
 
-test('one failed sentence rejects only itself', async () => {
+test('one sentence it cannot speak rejects only itself', async () => {
   const { engine, workers } = setup();
   engine.warm(OPTS);
   workers[0].reply({ type: 'ready' });
   const a = engine.synth({ text: 'one', voice: 'v', speed: 1 }), b = engine.synth({ text: 'two', voice: 'v', speed: 1 });
   await tick();
   const [i, j] = workers[0].of('synth').map((m) => m.id);
-  workers[0].reply({ type: 'failed', id: i, message: 'broken audio' });
+  workers[0].reply({ type: 'failed', id: i, message: 'broken audio', healthy: true });
   workers[0].reply({ type: 'done', id: j, result: result(2) });
   await assert.rejects(a, /broken audio/);
   assert.equal((await b).samples.length, 2);
@@ -139,4 +139,32 @@ test('stop ends the worker and rejects what is waiting', async () => {
   engine.stop();
   await assert.rejects(w, /cancelled/);
   assert.ok(workers[0].dead);
+});
+
+test('after a failed sentence the next one gets a fresh engine', async () => {
+  const { engine, workers } = setup();
+  engine.warm(OPTS);
+  workers[0].reply({ type: 'ready' });
+  const a = engine.synth({ text: 'a', voice: 'v', speed: 1 });
+  const b = engine.synth({ text: 'b', voice: 'v', speed: 1 });
+  const id = workers[0].of('synth')[0].id;
+  workers[0].reply({ type: 'failed', id, message: 'device lost' });
+  await assert.rejects(a, /device lost/);
+  await assert.rejects(b);
+  assert.ok(workers[0].dead);
+  assert.equal(engine.ready, false);
+  engine.warm(OPTS);
+  assert.equal(workers.length, 2);
+});
+
+test('text it cannot speak is no reason to restart', async () => {
+  const { engine, workers } = setup();
+  engine.warm(OPTS);
+  assert.equal(engine.ready, false);
+  workers[0].reply({ type: 'ready' });
+  assert.equal(engine.ready, true);
+  const a = engine.synth({ text: 'a', voice: 'v', speed: 1 });
+  workers[0].reply({ type: 'failed', id: workers[0].of('synth')[0].id, message: 'only English', healthy: true });
+  await assert.rejects(a, /only English/);
+  assert.equal(workers[0].dead, false);
 });

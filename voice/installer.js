@@ -1,5 +1,5 @@
 // Downloads, checks and unpacks a set of files into one folder of its own, and removes or moves them again.
-// Everything lives in that one folder, so removing it can never touch anything else. What differs between the
+// Everything lives in that one folder, and removing deletes only what was put there. What differs between the
 // two downloads (voice input in "Makise Voice", her natural voice in "Makise Speech") is in the two kinds below.
 //
 //   <dir>\downloads\<id>.part   a download in progress (deleted on failure or cancel)
@@ -103,8 +103,9 @@ function createVoiceInstaller({ dir, fetch, catalog, runSelfTest, kind = WHISPER
 
   function status() {
     const s = { state: 'none', engine: null, dir };
-    if (state === 'installing') return { ...s, state };
     const m = readJson(path.join(dir, 'installed.json'));
+    // An older install keeps working while another engine is downloaded: say what it is.
+    if (state === 'installing') return { ...s, ...(m && kind.ready(dir, m) ? { engine: m.engine, ...kind.ready(dir, m) } : {}), state };
     if (m && state !== 'problem') {
       const files = kind.ready(dir, m);
       if (files) return { ...s, state: 'ready', engine: m.engine, ...files, message };
@@ -224,7 +225,14 @@ function createVoiceInstaller({ dir, fetch, catalog, runSelfTest, kind = WHISPER
 
   async function remove() {
     cancel();
-    await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    const rm = (f) => fsp.rm(path.join(dir, f), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    const items = Object.values(catalog).flat();
+    await rm('installed.json');              // first: a removal that stops half-way is not a working install
+    await rm('progress.json');
+    for (const i of items) { await rm(i.file); await rm(i.file + '.tmp'); await rm(path.join('downloads', i.id + '.part')); }
+    // Then the folders, unless something of the user's is in them.
+    const folders = new Set(['downloads', ...items.map((i) => path.dirname(i.file)).filter((f) => f !== '.'), '.']);
+    for (const f of folders) await fsp.rmdir(path.join(dir, f)).catch(() => {});
     state = null;
     message = '';
   }

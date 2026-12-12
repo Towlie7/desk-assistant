@@ -1,7 +1,7 @@
 // Runs the voice model (Kokoro) away from her page's animation. Messages in: load, synth, cancel. Out: ready or
 // error (the engine cannot be used), done or failed (one sentence).
 
-import { createPronouncer, chunkPhonemes } from './pronounce.js';
+import { createPronouncer, chunkPhonemes, soundsOf } from './pronounce.js';
 
 const ORT = 'app://local/node_modules/onnxruntime-web/dist/';
 const RATE = 24000, STYLE = 256, MAX_SOUNDS = 500;   // the model itself stops at 509
@@ -54,8 +54,8 @@ async function run(phonemes, styleRow, speed) {
 }
 
 async function synth({ text, voice, speed }) {
-  const all = pronounce(text);
-  if (!all.some((p) => /\p{L}/u.test(p))) return null;
+  const all = soundsOf(pronounce, text);
+  if (!all) return null;
   const table = await style(voice);
   const parts = [];
   for (const phonemes of chunkPhonemes(all, MAX_SOUNDS)) {
@@ -79,7 +79,7 @@ async function next() {
       const result = await synth(job);
       postMessage({ type: 'done', id: job.id, result }, result ? [result.samples.buffer] : []);
     } catch (err) {
-      postMessage({ type: 'failed', id: job.id, message: err.message || String(err) });
+      postMessage({ type: 'failed', id: job.id, message: err.message || String(err), healthy: !!err.healthy });
     }
   }
   busy = false;

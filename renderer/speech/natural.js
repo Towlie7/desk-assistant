@@ -22,17 +22,23 @@ function trimSilence(samples, rate) {
   return { samples: samples.subarray(a, b), from: a / rate };
 }
 
-// Waits for a promise, but not longer than ms, nor after the run was cancelled.
-function within(promise, ms, over) {
-  let timer;
-  return Promise.race([promise, over, new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error('the voice engine took too long')), ms);
-  })]).finally(() => clearTimeout(timer));
-}
-
+// The first words may take firstMs while the engine is still loading, and readyMs once it runs (a slow computer
+// needs a while for a long sentence); later ones laterMs. A running engine that takes longer is stuck: it is stopped.
 // audio: { now(), heard(), play(samples, rate, at, { onStart, onEnd }) -> { end, stop() } } (audio.js)
-export function createNaturalSynth({ engine, audio, mouth, firstMs = 8000, laterMs = 30000 }) {
+export function createNaturalSynth({ engine, audio, mouth, firstMs = 8000, readyMs = 20000, laterMs = 30000 }) {
   let run = null;   // everything since the last cancel: { queue, sounds, cues, nextAt, tail, any, over, stop }
+
+  // Waits for one sentence, but not too long, nor after the run was cancelled.
+  function inTime(r, made) {
+    let timer;
+    return Promise.race([made, r.over, new Promise((_, reject) => {
+      const giveUp = () => { reject(new Error('the voice engine took too long')); if (engine.ready) engine.stop(); };
+      if (r.any) { timer = setTimeout(giveUp, laterMs); return; }
+      timer = setTimeout(() => {
+        if (engine.ready) timer = setTimeout(giveUp, readyMs - firstMs); else giveUp();
+      }, firstMs);
+    })]).finally(() => clearTimeout(timer));
+  }
 
   function cancel() {
     if (!run) return;
@@ -84,7 +90,7 @@ export function createNaturalSynth({ engine, audio, mouth, firstMs = 8000, later
       for (let i = 0; i < parts.length; i++) {
         let sound;
         try {
-          sound = await within(parts[i].made, r.any ? laterMs : firstMs, r.over);
+          sound = await inTime(r, parts[i].made);
         } catch (err) {
           await heard;
           if (run !== r) return;

@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { createPronouncer, spoken, chunkPhonemes } from '../renderer/speech/pronounce.js';
+import * as P from '../renderer/speech/pronounce.js';
+const { createPronouncer, spoken, chunkPhonemes, soundsOf } = P;
 
 const dictionary = fileURLToPath(new URL('../renderer/speech/vendor/headtts/en-us.txt', import.meta.url));
 const pronounce = await createPronouncer({ dictionary });
@@ -53,4 +54,29 @@ test('too many sounds at once are cut between words, losing nothing', () => {
   assert.equal(parts.flat().join(''), all.join(''));
   assert.ok(parts.slice(0, -1).every((p) => p[p.length - 1] === ' '));
   assert.deepEqual(chunkPhonemes(['a'], 500), [['a']]);
+});
+
+test('a time does not eat into the next word, or the full stop', () => {
+  assert.equal(spoken('See you at 10:30 and bring coffee'), 'See you at 10 30 and bring coffee');
+  assert.equal(spoken('7:30 at my place'), '7 30 at my place');
+  assert.equal(spoken('5:30 please'), '5 30 please');
+  assert.equal(spoken('Come at 10:30. Bye'), 'Come at 10 30. Bye');
+  assert.equal(spoken('7:05 a.m. or 8 PM, 9:15 PM'), '7 oh 5 a m or 8 PM, 9 15 p m');
+});
+
+test('amounts, ranges, phone numbers and sums', () => {
+  assert.equal(spoken('$5 million'), '5 million dollars');
+  assert.equal(spoken('$2.5bn and €3k'), '2.5 billion dollars and 3 thousand euros');
+  assert.equal(spoken('$50-100'), '50 to 100 dollars');
+  assert.equal(spoken('call 555-1234 or 1-800-555-1234'), 'call 555 1234 or 1 800 555 1234');
+  assert.equal(spoken('2024-2025, 10–20%'), '2024 to 2025, 10 to 20 percent');
+  assert.equal(spoken('10 - 3 = 7'), '10 minus 3 equals 7');
+  assert.equal(spoken('$5 more'), '5 dollars more');
+});
+
+test('text in another script is an error, so another voice can read it; symbols are just silent', () => {
+  assert.throws(() => soundsOf(pronounce, 'こんにちは'), /only speaks English/);
+  assert.throws(() => soundsOf(pronounce, 'Привет, как дела?'), /only speaks English/);
+  assert.equal(soundsOf(pronounce, '😀 ...'), null);
+  assert.ok(soundsOf(pronounce, 'Hello').length);
 });
