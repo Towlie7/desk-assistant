@@ -26,7 +26,7 @@ const { ownLinesNote } = require('./reactions/prompt');
 const { createBusyCheck } = require('./reactions/busy');
 const { createStore } = require('./reactions/store');
 const { createReactions } = require('./reactions');
-const { gripOf, dragBounds } = require('./reactions/drag');
+const { gripOf, dragBounds, steadyCorner } = require('./reactions/drag');
 const { claudeRequest, trimmedHistory, usageLine } = require('./chat/claude');
 const { createVoiceInstaller, silentWav, hasNvidiaGpu, SPEECH_KIND } = require('./voice/installer');
 const speechCatalog = require('./voice/speech-catalog');
@@ -288,6 +288,7 @@ function setWindowBounds(b) {
 
 // Resize the window for the current size setting and chat state, keeping its bottom-right corner in place
 // and the whole window on the screen it is on.
+let corner = null;         // her window's bottom-right corner, as last asked for
 function applyWindowSize() {
   if (!win || win.isDestroyed()) return;
   const size = sizeFor(expanded);
@@ -298,14 +299,16 @@ function applyWindowSize() {
     dragTo();
     return;
   }
+  const at = steadyCorner(b, corner);
   const wa = screen.getDisplayMatching(b).workArea;
   // As much of the bubble's room as there is above her; the page lets it overlap her for the rest.
-  if (!expanded) size.height += Math.max(0, Math.min(bubbleHeight, b.y + b.height - size.height - wa.y));
-  let x = b.x + b.width - size.width;
-  let y = b.y + b.height - size.height;
+  if (!expanded) size.height += Math.max(0, Math.min(bubbleHeight, at.y - size.height - wa.y));
+  let x = at.x - size.width;
+  let y = at.y - size.height;
   x = Math.min(Math.max(x, wa.x), Math.max(wa.x, wa.x + wa.width - size.width));
   y = Math.min(Math.max(y, wa.y), Math.max(wa.y, wa.y + wa.height - size.height));
   setWindowBounds({ x, y, width: size.width, height: size.height });
+  corner = { x: x + size.width, y: y + size.height };
   winSize = size;
 }
 
@@ -332,8 +335,7 @@ function displayLabel(d, i) {
 // Where she stood last time, as the bottom-right corner of her window.
 function rememberPosition() {
   if (!win || win.isDestroyed()) return;
-  const b = win.getBounds();
-  settings.windowAnchor = { x: b.x + b.width, y: b.y + b.height };
+  settings.windowAnchor = { ...steadyCorner(win.getBounds(), corner) };
   saveSettings();
 }
 

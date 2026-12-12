@@ -630,6 +630,7 @@
     $('r-sourcehint').textContent = source === 'builtin' ? 'Free, and works offline.'
       : id !== 'ollama' && !p.hasKey ? `No API key for ${p.label} yet, so she uses built-in lines. Add one under AI service.`
       : id === 'gemini' ? 'Uses your Gemini key and model. Free if its Google project has no billing; the limit is shared with Gemini chats, and Google may use what is sent to improve its products.'
+      : id === 'ollama' ? `Uses ${p.label}. Free, and nothing leaves this PC.`
       : `Uses ${p.label}. A few short requests a day, at that service's price.`;
     $('r-facts').disabled = source === 'builtin';
   }

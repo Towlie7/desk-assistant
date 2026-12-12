@@ -2173,8 +2173,10 @@ window.api.on('tools:due', ({ text }) => {
 const bubble = createBubble({
   el: $('bubble'),
   setHeight: (h) => {
-    if (h) document.documentElement.style.setProperty('--bubble-h', h + 'px');
-    window.api.setBubble(h);
+    // Seen full length there is empty space over her head, so the bubble comes down into it.
+    const room = h && Math.max(0, h - (settings.framing === 'upper' ? 0 : Math.round(stage.clientHeight * 0.1)));
+    if (h) document.documentElement.style.setProperty('--bubble-h', room + 'px');
+    window.api.setBubble(room);
   },
   onOpen: () => toggleChat(true),
   isSpeaking: () => !!speechToken
