@@ -40,6 +40,7 @@
       "updater.js",
       "voice/**/*",
       "mood/**/*",
+      "modes/**/*",
       "chat/**/*",
       "memory/**/*",
       "tools/**/*",
