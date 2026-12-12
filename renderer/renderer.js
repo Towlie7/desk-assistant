@@ -14,6 +14,12 @@ import { createSendQueue } from './voice/queue.js';
 import { parseReply, createTagStripper } from './mood/tags.js';
 import { guessMood } from './mood/guess.js';
 import { createSectionSpeaker } from './mood/speaker.js';
+import { createSpeechEngine } from './speech/engine.js';
+import { createNaturalSynth } from './speech/natural.js';
+import { createRouter } from './speech/router.js';
+import { createAudio } from './speech/audio.js';
+import { createMouth } from './speech/mouth.js';
+import { createWindowsMouth } from './speech/windows-mouth.js';
 import { createMoodDirector, holdAfterReading, HOLD_AFTER_SPEECH } from './mood/director.js';
 import { faceValues, faceBlush, registerMoodExpressions } from './mood/faces.js';
 import { createBlush } from './mood/blush.js';
@@ -1223,6 +1229,20 @@ const headSpr = { x: { x: 0, v: 0 }, y: { x: 0, v: 0 } };
 const shiftSpr = { x: 0, v: 0 };
 let breathPhase = 0;
 let mouthAmp = 0;
+let talkHeld = false;   // a test holds her mouth moving (window.__makise.talk)
+const VOWELS = ['aa', 'ih', 'ou', 'ee', 'oh'];
+const mouth = createMouth();
+const windowsMouth = createWindowsMouth({ mouth, now: () => performance.now() / 1000 });
+const speechAudio = createAudio();
+// Her mouth this frame: { aa, ih, ou, ee, oh, level }. It follows the sounds (speech/mouth.js), or, when a
+// Windows voice does not say where its words are, moves in made-up syllables at a slightly varying speed.
+function lipShapes(t, dt) {
+  const lips = mouth.sample(dt, windowsMouth.speaking ? 1 : speechAudio.loudness());   // Windows' sound cannot be heard here
+  if (!talkHeld && !windowsMouth.blind()) return lips;
+  const syll = Math.pow(Math.abs(Math.sin(t * 8.7 + 1.5 * wobble(t * 2, 31))), 0.8) * mouthAmp;
+  const vowel = (seed) => 0.5 + 0.5 * wobble(t * 1.4, seed);
+  return { aa: syll * 0.5 * vowel(32), oh: syll * 0.25 * vowel(33), ee: syll * 0.2 * vowel(34), ih: syll * 0.15 * vowel(35), ou: syll * 0.15 * vowel(36), level: syll * 0.8 };
+}
 
 // Her mood (mood/director.js): set by mood tags in her replies, or from the right-click menu.
 const mood = createMoodDirector();
@@ -1242,8 +1262,8 @@ function setMood(name, t = clock.elapsedTime) {
   strikeMoodGesture(t);
 }
 // Read-only peek for testing over the DevTools protocol (see CLAUDE.md "Testing").
-window.__makise = { get mood() { return mood.current; }, get weights() { return { ...moodWeights }; }, get state() { return state; }, get vrm() { return vrm; }, get arm() { return armCh.name; },
-  set talk(v) { state = v ? 'talking' : 'idle'; } };   // `talk` lets a test hold her mouth moving
+window.__makise = { get mood() { return mood.current; }, get weights() { return { ...moodWeights }; }, get state() { return state; }, get vrm() { return vrm; }, get arm() { return armCh.name; }, get speech() { return { engine: speechEngine, audio: speechAudio, mouth }; },
+  set talk(v) { talkHeld = !!v; state = v ? 'talking' : 'idle'; } };   // `talk` lets a test hold her mouth moving
 window.api.on('ui:mood', (name) => {
   const t = clock.elapsedTime;
   setMood(name, t);
@@ -1627,6 +1647,8 @@ function frame(now = 0) {
   if (mixer) mixer.update(dt);
 
   const talking = state === 'talking';
+  mouthAmp += ((talking ? 1 : 0) - mouthAmp) * (1 - Math.exp(-dt * 14));   // eases into and out of speaking
+  const lips = lipShapes(t, dt);
   // A static model (a .glb/.gltf with no VRM skeleton) floats: a slow, uneven rise and fall with a gentle sway.
   const bob = vrm ? 0 : Math.sin(t * 1.1) * 0.06 + 0.015 * wobble(t * 0.4, 60) + (talking ? Math.abs(Math.sin(t * 9)) * 0.025 : 0);
   pivot.position.y = bob;
@@ -1668,7 +1690,6 @@ function frame(now = 0) {
     const postHX = springStep(posture.headX, pt.headX, dt, 3.5, 0.85);
     const postHZ = springStep(posture.headZ, pt.headZ, dt, 3.5, 0.85);
     const postHY = springStep(posture.headY, pt.headY, dt, 3.5, 0.85);
-    mouthAmp += ((talking ? 1 : 0) - mouthAmp) * (1 - Math.exp(-dt * 14));   // eases into and out of speaking
     const nod = mouthAmp * wobble(t * 2.3, 40) * 0.05;
     const hm = moodHead ? headMove(moodHead.kind, t - moodHead.t0) : { x: 0, y: 0, z: 0 };   // a shake, nod or tilt
 
@@ -1801,20 +1822,13 @@ function frame(now = 0) {
       }
       const p = (t - blinkStart) / blinkLen;
       em.setValue('blink', Math.max(p >= 0 && p <= 1 ? Math.sin(p * Math.PI) : 0, drinkEyes));   // eyes half shut while she drinks
-      // Mouth: syllables at a slightly varying speed, blending between a few vowel shapes.
-      const syll = Math.pow(Math.abs(Math.sin(t * 8.7 + 1.5 * wobble(t * 2, 31))), 0.8) * mouthAmp;
-      const vowel = (seed) => 0.5 + 0.5 * wobble(t * 1.4, seed);
-      em.setValue('aa', syll * 0.5 * vowel(32));
-      em.setValue('oh', syll * 0.25 * vowel(33));
-      em.setValue('ee', syll * 0.2 * vowel(34));
-      em.setValue('ih', syll * 0.15 * vowel(35));
-      em.setValue('ou', syll * 0.15 * vowel(36));
+      for (const k of VOWELS) em.setValue(k, lips[k]);
       // Her own resting expressions, faded out as a mood takes over her face (mood/faces.js).
       const P = METER_TUNE.puzzled;
       const moodTotal = Math.min(1, Object.values(moodWeights).reduce((a, b) => a + b, 0));
       const own = 1 - moodTotal;
       const face = {
-        happy: own * (Math.max(0.25 * mouthAmp, 0.35 * swingAmp, 0.15 * paceW, 0.5 * drinkSmile) + 0.06 * Math.max(0, wobble(t * 0.1, 51))),
+        happy: own * (Math.max(0.35 * swingAmp, 0.15 * paceW, 0.5 * drinkSmile) + 0.06 * Math.max(0, wobble(t * 0.1, 51))),
         relaxed: own * (0.12 + 0.08 * wobble(t * 0.15, 50)) * (1 - inspPuzzle),   // a faint, slowly drifting expression
         // Puzzled: a slight frown (brows drawn down) and, as she peers in, a flicker of surprise.
         angry: own * 0.35 * P * inspPuzzle * (0.85 + 0.15 * wobble(t * 0.5, 52)),
@@ -1841,12 +1855,12 @@ function frame(now = 0) {
   if (morphs.blink.length || morphs.mouth.length) {
     if (t > nextBlink) { blinkEnd = t + 0.12; nextBlink = t + 2.5 + Math.random() * 3; }
     setMorph(morphs.blink, t < blinkEnd ? 1 : 0);
-    setMorph(morphs.mouth, talking ? Math.abs(Math.sin(t * 11)) * 0.7 : 0);
+    setMorph(morphs.mouth, lips.level * 0.8);
   }
 
   renderer.render(scene, camera);
   updateHover();
-  chrome.drawVoice(vrm ? mouthAmp * (0.45 + 0.55 * Math.abs(Math.sin(t * 8.7 + 1.5 * wobble(t * 2, 31)))) : 0, t);
+  chrome.drawVoice(mouthAmp * (0.25 + 0.75 * lips.level), t);
 }
 
 applyFraming();
@@ -1902,6 +1916,31 @@ function addMsg(kind, text) {
   return d;
 }
 
+// Her natural voice (speech/): downloaded on request, picked in Settings > Voice as "kokoro:<id>".
+const speechEngine = createSpeechEngine({ makeWorker: () => new Worker(new URL('./speech/worker.js', import.meta.url), { type: 'module' }) });
+let speechFiles = { state: 'none', voices: [] };
+window.api.on('speech:status', (s) => { speechFiles = s; });
+window.api.speechStatus().then((s) => { speechFiles = s; });
+// The main process is about to move, replace or delete the files.
+window.api.on('speech:release', () => { stopSpeaking(); speechEngine.stop(); window.api.speechReleased(); });
+
+// The id of the natural voice to use, or null for a Windows voice (also when its files are gone).
+function naturalVoice() {
+  const name = settings.voiceName || '';
+  if (!name.startsWith('kokoro:')) return null;
+  const id = name.slice('kokoro:'.length);
+  return speechFiles.voices.some((v) => v.id === id) ? id : null;
+}
+// Loading takes a few seconds, so it starts as soon as an answer is on its way.
+function warmSpeech() {
+  if (!naturalVoice()) return;
+  speechEngine.warm({
+    device: speechFiles.engine === 'gpu' ? 'webgpu' : 'wasm',
+    modelUrl: 'app://local/speechdata/' + speechFiles.modelFile,
+    voicesUrl: 'app://local/speechdata/voices/'
+  }).catch(() => {});                               // speaking finds out too, and falls back to Windows
+}
+
 // Picks a good female English voice if none is chosen in Settings.
 function pickDefaultVoice(voices) {
   const english = voices.filter((v) => /^en[-_]/i.test(v.lang));
@@ -1916,27 +1955,40 @@ function pickDefaultVoice(voices) {
 function getVoice() {
   const voices = speechSynthesis.getVoices();
   if (settings.voiceName) {
-    const v = voices.find((x) => x.name === settings.voiceName);
+    const name = settings.voiceName.startsWith('kokoro:') ? settings.voiceNameBefore : settings.voiceName;
+    const v = voices.find((x) => x.name === name);
     if (v) return v;
   }
   return pickDefaultVoice(voices);
 }
 
 // A reply is spoken one mood section at a time (mood/speaker.js), so each mood starts with its words.
+function windowsUtterance(text) {
+  const u = new SpeechSynthesisUtterance(text);
+  const voice = getVoice();
+  if (voice) { u.voice = voice; u.lang = voice.lang; }
+  u.pitch = Number(settings.voicePitch) || 1.1;
+  u.rate = Number(settings.voiceRate) || 1.05;
+  windowsMouth.attach(u);
+  return u;
+}
 const speaker = 'speechSynthesis' in window ? createSectionSpeaker({
-  synth: speechSynthesis,
+  synth: createRouter({
+    natural: createNaturalSynth({ engine: speechEngine, audio: speechAudio, mouth }),
+    windows: speechSynthesis,
+    toWindows: windowsUtterance,
+    onProblem: (message) => window.api.speechProblem(message)
+  }),
   makeUtterance: (text) => {
-    const u = new SpeechSynthesisUtterance(text);
-    const voice = getVoice();
-    if (voice) { u.voice = voice; u.lang = voice.lang; }
-    u.pitch = Number(settings.voicePitch) || 1.1;
-    u.rate = Number(settings.voiceRate) || 1.05;
-    return u;
+    const voice = naturalVoice();
+    return voice ? { natural: true, text, voice, rate: Number(settings.voiceRate) || 1.05 } : windowsUtterance(text);
   }
 }) : null;
 let speechRun = null, speechToken = null;
+function stopSpeaking() { if (speechRun) speechRun.cancel(); }
 function speak(text, sections = [{ mood: null, text }]) {
   if (!speaker) return;
+  warmSpeech();
   const token = speechToken = {};          // only the newest reply may touch the listener and her state
   const finish = () => {
     if (speechToken !== token) return;
@@ -1972,6 +2024,7 @@ window.api.on('chat:delta', (t) => {
 const sendQueue = createSendQueue(sendNow);
 function submitText(text) {
   const el = addMsg('user', text);
+  if (settings.voiceEnabled) warmSpeech();
   if (busy || sendQueue.pending) el.classList.add('waiting');
   log.scrollTop = log.scrollHeight;
   return sendQueue.push({ text, el });
@@ -2123,7 +2176,7 @@ $('gearBtn').addEventListener('click', () => window.api.openSettings());
 window.api.on('ui:testVoice', (v) => {
   const saved = { n: settings.voiceName, p: settings.voicePitch, r: settings.voiceRate };
   settings.voiceName = v.voiceName; settings.voicePitch = v.voicePitch; settings.voiceRate = v.voiceRate;
-  speak('Hello. This is how I sound. Is this voice okay?');
+  speak("Relativity Theory... it's so romantic. But it's just so tragic too");
   settings.voiceName = saved.n; settings.voicePitch = saved.p; settings.voiceRate = saved.r;
 });
 
@@ -2132,7 +2185,7 @@ window.api.on('settings:changed', (s) => {
   chrome.applyTheme(s.theme);
   applyFraming();
   applyScale(s.effectiveScale || 1);
-  if (!s.voiceEnabled) { if (speechRun) speechRun.cancel(); speechSynthesis.cancel(); }
+  if (!s.voiceEnabled) stopSpeaking();
   if (s.moods === false) stopMoods();
   applyVoiceInput();
 });
@@ -2162,7 +2215,7 @@ function applyVoiceInput() {
   else listener.stop();
 }
 window.api.on('ui:pushToTalk', () => {
-  speechSynthesis.cancel();
+  stopSpeaking();
   listener.pushToTalk();
 });
 applyVoiceInput();

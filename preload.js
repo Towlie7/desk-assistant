@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 // Messages the main process may push to the page.
 const EVENTS = ['cursor', 'chat:delta', 'settings:changed', 'ui:toggleChat', 'ui:cleared', 'ui:testVoice', 'settings:focus', 'ui:gesture', 'ui:mood', 'ui:clip', 'update:status', 'voice:progress', 'voice:status', 'ui:pushToTalk',
+  'speech:status', 'speech:progress', 'speech:release',
   'tools:confirm', 'tools:expired', 'tools:closed', 'tools:react', 'tools:due', 'tools:showChat', 'tools:changed'];
 
 contextBridge.exposeInMainWorld('api', {
@@ -38,6 +39,13 @@ contextBridge.exposeInMainWorld('api', {
   voiceChooseDir: () => ipcRenderer.invoke('voice:chooseDir'),
   voiceWarm: () => ipcRenderer.send('voice:warm'),
   voiceTranscribe: (wav) => ipcRenderer.invoke('voice:transcribe', wav),
+  speechStatus: () => ipcRenderer.invoke('speech:status'),
+  speechInstall: (engine) => ipcRenderer.invoke('speech:install', engine),
+  speechCancel: () => ipcRenderer.send('speech:cancel'),
+  speechRemove: () => ipcRenderer.invoke('speech:remove'),
+  speechChooseDir: () => ipcRenderer.invoke('speech:chooseDir'),
+  speechReleased: () => ipcRenderer.send('speech:released'),
+  speechProblem: (message) => ipcRenderer.send('speech:problem', message),
   setExpanded: (v) => ipcRenderer.send('window:setExpanded', v),
   dragStart: () => ipcRenderer.send('window:dragStart'),
   dragMove: () => ipcRenderer.send('window:dragMove'),

@@ -28,7 +28,8 @@
     "@fontsource-variable/manrope": "^5.3.2",
     "@fontsource/barlow": "^5.3.1",
     "electron": "^45.0.0",
-    "electron-builder": "^26.0.0"
+    "electron-builder": "^26.0.0",
+    "onnxruntime-web": "1.31.1"
   },
   "build": {
     "appId": "com.example.deskassistant",
@@ -48,6 +49,18 @@
         "to": "node_modules/three/examples/jsm",
         "filter": [
           "**/*"
+        ]
+      },
+      {
+        "from": "node_modules/onnxruntime-web/dist",
+        "to": "node_modules/onnxruntime-web/dist",
+        "filter": [
+          "ort.webgpu.min.mjs",
+          "ort.wasm.min.mjs",
+          "ort-wasm-simd-threaded.mjs",
+          "ort-wasm-simd-threaded.wasm",
+          "ort-wasm-simd-threaded.asyncify.mjs",
+          "ort-wasm-simd-threaded.asyncify.wasm"
         ]
       }
     ],

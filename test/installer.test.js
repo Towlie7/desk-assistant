@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
-const { createVoiceInstaller, silentWav } = require('../voice/installer.js');
+const { createVoiceInstaller, silentWav, SPEECH_KIND } = require('../voice/installer.js');
 
 const TAR = 'C:\\Windows\\System32\\tar.exe';
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
@@ -283,4 +283,89 @@ test('move waits out a folder that is still briefly locked', { skip: process.pla
   await inst.move(to, () => {});
   assert.ok(fs.existsSync(path.join(to, 'model.bin')));
   assert.ok(!fs.existsSync(dir));
+});
+
+// ---- the natural voice ("Makise Speech"): the same installer, another kind of download
+
+const SPEECH_BODIES = {
+  'https://s/gpu.onnx': Buffer.from('gpu-onnx'), 'https://s/cpu.onnx': Buffer.from('cpu-onnx'),
+  'https://s/af_heart.bin': Buffer.from('heart'), 'https://s/bf_emma.bin': Buffer.from('emma')
+};
+function speechSetup() {
+  const fetch = async (url) => { fetch.calls.push(url); return new Response(SPEECH_BODIES[url]); };
+  fetch.calls = [];
+  const it = (id, file) => item(id, id, 'https://s/' + path.basename(file), file, 'none', SPEECH_BODIES['https://s/' + path.basename(file)]);
+  const voices = [it('voice-af_heart', 'voices/af_heart.bin'), it('voice-bf_emma', 'voices/bf_emma.bin')];
+  const catalog = { gpu: [it('speech-model-gpu', 'gpu.onnx'), ...voices], cpu: [it('speech-model-cpu', 'cpu.onnx'), ...voices] };
+  const sdir = path.join(path.dirname(dir), 'Makise Speech');
+  return { fetch, sdir, inst: createVoiceInstaller({ dir: sdir, fetch, catalog, runSelfTest: okSelfTest, kind: SPEECH_KIND }) };
+}
+
+test('speech kind: install puts model and voices in place and lists the voices', async () => {
+  const { inst, sdir } = speechSetup();
+  await inst.install('cpu', () => {});
+  const s = inst.status();
+  assert.equal(s.state, 'ready');
+  assert.equal(s.engine, 'cpu');
+  assert.equal(s.modelFile, 'cpu.onnx');
+  assert.equal(s.modelPath, path.join(sdir, 'cpu.onnx'));
+  assert.deepEqual(s.voices, ['af_heart', 'bf_emma']);
+  assert.equal(fs.readFileSync(path.join(sdir, 'voices', 'bf_emma.bin'), 'utf8'), 'emma');
+});
+
+test('speech kind: a missing voice file means not installed', async () => {
+  const { inst, sdir } = speechSetup();
+  await inst.install('cpu', () => {});
+  fs.rmSync(path.join(sdir, 'voices', 'af_heart.bin'));
+  assert.equal(inst.status().state, 'none');
+});
+
+test('switching speech engines keeps the shared voices', async () => {
+  const { inst, sdir, fetch } = speechSetup();
+  await inst.install('cpu', () => {});
+  fetch.calls.length = 0;
+  await inst.install('gpu', () => {});
+  assert.deepEqual(fetch.calls, ['https://s/gpu.onnx']);
+  assert.equal(inst.status().engine, 'gpu');
+  assert.ok(!fs.existsSync(path.join(sdir, 'cpu.onnx')));
+  assert.deepEqual(inst.status().voices, ['af_heart', 'bf_emma']);
+});
+
+test('move names the right folder when one is already there', async () => {
+  const { inst, sdir } = speechSetup();
+  await inst.install('cpu', () => {});
+  const taken = path.join(path.dirname(sdir), 'other', 'Makise Speech');
+  fs.mkdirSync(taken, { recursive: true });
+  await assert.rejects(inst.move(taken, () => {}), /"Makise Speech"/);
+  assert.equal(inst.status().state, 'ready');
+});
+
+test('remove leaves files that are not ours, in both kinds', async () => {
+  const { inst, sdir } = speechSetup();
+  fs.mkdirSync(path.join(sdir, 'voices'), { recursive: true });
+  fs.writeFileSync(path.join(sdir, 'my recording.wav'), 'mine');
+  fs.writeFileSync(path.join(sdir, 'voices', 'mine.txt'), 'mine');
+  await inst.install('cpu', () => {});
+  await inst.remove();
+  assert.deepEqual(fs.readdirSync(sdir).sort(), ['my recording.wav', 'voices']);
+  assert.deepEqual(fs.readdirSync(path.join(sdir, 'voices')), ['mine.txt']);
+  assert.equal(inst.status().state, 'none');
+
+  const v = createVoiceInstaller({ dir, fetch: makeFetch(), catalog: CATALOG, runSelfTest: okSelfTest });
+  await v.install('cpu', () => {});
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'mine');
+  await v.remove();
+  assert.deepEqual(fs.readdirSync(dir), ['notes.txt']);
+});
+
+test('while switching engines, status still lists what works now', async () => {
+  const { inst } = speechSetup();
+  await inst.install('cpu', () => {});
+  const run = inst.install('gpu', () => {});
+  const s = inst.status();
+  assert.equal(s.state, 'installing');
+  assert.equal(s.engine, 'cpu');
+  assert.deepEqual(s.voices, ['af_heart', 'bf_emma']);
+  await run;
+  assert.equal(inst.status().engine, 'gpu');
 });

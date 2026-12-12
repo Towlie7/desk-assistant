@@ -1,9 +1,10 @@
-// Downloads, checks and unpacks the voice-input files into one folder ("Makise Voice"), and removes or moves
-// them again. Everything lives in that one folder, so removing it can never touch anything else.
+// Downloads, checks and unpacks a set of files into one folder of its own, and removes or moves them again.
+// Everything lives in that one folder, and removing deletes only what was put there. What differs between the
+// two downloads (voice input in "Makise Voice", her natural voice in "Makise Speech") is in the two kinds below.
 //
 //   <dir>\downloads\<id>.part   a download in progress (deleted on failure or cancel)
 //   <dir>\progress.json         ids of items already downloaded, checked and unpacked (for a retry)
-//   <dir>\installed.json        written last: { engine, serverExe, modelFile } relative to <dir>
+//   <dir>\installed.json        written last: { engine, ... } with paths relative to <dir>
 
 const fs = require('fs');
 const fsp = fs.promises;
@@ -60,22 +61,54 @@ function hasNvidiaGpu() {
   return run('nvidia-smi', ['-L']).then((out) => /GPU \d/.test(out), () => false);
 }
 
-function createVoiceInstaller({ dir, fetch, catalog, runSelfTest, createWriteStream = fs.createWriteStream }) {
+// A kind says what a finished install looks like:
+//   folder               the name of its folder, for messages
+//   ready(dir, m)        what status() reports for manifest m, or null if files are missing
+//   finish(dir, items)   the manifest fields to write once everything is unpacked
+//   testArgs(dir, m)     what the self-test is given
+const WHISPER_KIND = {
+  folder: 'Makise Voice',
+  ready(dir, m) {
+    const s = { serverExe: path.join(dir, m.serverExe), modelPath: path.join(dir, m.modelFile), voskModel: path.join(dir, 'vosk', 'model.tar.gz') };
+    return Object.values(s).every((f) => fs.existsSync(f)) ? s : null;
+  },
+  async finish(dir, items) {
+    const bin = items.find((i) => i.unpack === 'zip');
+    const model = items.find((i) => i.unpack === 'none');
+    const serverExe = await findFile(path.join(dir, bin.file), 'whisper-server.exe');
+    if (!serverExe) throw new Error('The speech engine download did not contain whisper-server.exe.');
+    return { serverExe: path.relative(dir, serverExe), modelFile: model.file };
+  },
+  testArgs: (dir, m) => ({ serverExe: path.join(dir, m.serverExe), modelPath: path.join(dir, m.modelFile) })
+};
+
+const SPEECH_KIND = {
+  folder: 'Makise Speech',
+  ready(dir, m) {
+    const modelPath = path.join(dir, m.modelFile);
+    if (![modelPath, ...m.voices.map((v) => path.join(dir, 'voices', v + '.bin'))].every((f) => fs.existsSync(f))) return null;
+    return { modelPath, modelFile: m.modelFile, voices: m.voices };
+  },
+  async finish(dir, items) {
+    const isVoice = (i) => i.file.startsWith('voices/');
+    return { modelFile: items.find((i) => !isVoice(i)).file, voices: items.filter(isVoice).map((i) => path.basename(i.file, '.bin')) };
+  },
+  testArgs: (dir, m) => ({ modelPath: path.join(dir, m.modelFile) })
+};
+
+function createVoiceInstaller({ dir, fetch, catalog, runSelfTest, kind = WHISPER_KIND, createWriteStream = fs.createWriteStream }) {
   let state = null;        // 'installing' | 'problem' | null (= work it out from the disk)
   let message = '';        // why the last install failed (also shown while an older install still works)
   let abort = null;
 
   function status() {
     const s = { state: 'none', engine: null, dir };
-    if (state === 'installing') return { ...s, state };
     const m = readJson(path.join(dir, 'installed.json'));
+    // An older install keeps working while another engine is downloaded: say what it is.
+    if (state === 'installing') return { ...s, ...(m && kind.ready(dir, m) ? { engine: m.engine, ...kind.ready(dir, m) } : {}), state };
     if (m && state !== 'problem') {
-      const serverExe = path.join(dir, m.serverExe);
-      const modelPath = path.join(dir, m.modelFile);
-      const voskModel = path.join(dir, 'vosk', 'model.tar.gz');
-      if ([serverExe, modelPath, voskModel].every((f) => fs.existsSync(f))) {
-        return { ...s, state: 'ready', engine: m.engine, serverExe, modelPath, voskModel, message };
-      }
+      const files = kind.ready(dir, m);
+      if (files) return { ...s, state: 'ready', engine: m.engine, ...files, message };
     }
     if (state === 'problem') return { ...s, state, message };
     return s;
@@ -107,7 +140,11 @@ function createVoiceInstaller({ dir, fetch, catalog, runSelfTest, createWriteStr
   async function unpack(item, file) {
     const dest = path.join(dir, item.file);
     await fsp.rm(dest, { recursive: true, force: true });
-    if (item.unpack === 'none') { await fsp.rename(file, dest); return; }
+    if (item.unpack === 'none') {
+      await fsp.mkdir(path.dirname(dest), { recursive: true });
+      await fsp.rename(file, dest);
+      return;
+    }
     if (item.unpack === 'zip') {
       await fsp.mkdir(dest, { recursive: true });
       await run(TAR, ['-xf', file, '-C', dest], abort.signal);
@@ -157,15 +194,11 @@ function createVoiceInstaller({ dir, fetch, catalog, runSelfTest, createWriteStr
         done.add(item.id);
         await fsp.writeFile(progressFile, JSON.stringify([...done]));
       }
-      const bin = items.find((i) => i.unpack === 'zip');
-      const model = items.find((i) => i.unpack === 'none');
-      const serverExe = await findFile(path.join(dir, bin.file), 'whisper-server.exe');
-      if (!serverExe) throw new Error('The speech engine download did not contain whisper-server.exe.');
+      const manifest = await kind.finish(dir, items);
       onProgress({ step: 'Testing the speech engine', overall: 0.99 });
-      await runSelfTest({ engine, serverExe, modelPath: path.join(dir, model.file), signal: abort.signal });
+      await runSelfTest({ engine, ...kind.testArgs(dir, manifest), signal: abort.signal });
       if (abort.signal.aborted) throw new Error('cancelled');
-      await fsp.writeFile(path.join(dir, 'installed.json'),
-        JSON.stringify({ engine, serverExe: path.relative(dir, serverExe), modelFile: model.file }, null, 2));
+      await fsp.writeFile(path.join(dir, 'installed.json'), JSON.stringify({ engine, ...manifest }, null, 2));
       await fsp.rm(progressFile, { force: true });
       await fsp.rm(path.join(dir, 'downloads'), { recursive: true, force: true });
       // Switched engines: the other engine's files are no longer needed.
@@ -192,7 +225,14 @@ function createVoiceInstaller({ dir, fetch, catalog, runSelfTest, createWriteStr
 
   async function remove() {
     cancel();
-    await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    const rm = (f) => fsp.rm(path.join(dir, f), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    const items = Object.values(catalog).flat();
+    await rm('installed.json');              // first: a removal that stops half-way is not a working install
+    await rm('progress.json');
+    for (const i of items) { await rm(i.file); await rm(i.file + '.tmp'); await rm(path.join('downloads', i.id + '.part')); }
+    // Then the folders, unless something of the user's is in them.
+    const folders = new Set(['downloads', ...items.map((i) => path.dirname(i.file)).filter((f) => f !== '.'), '.']);
+    for (const f of folders) await fsp.rmdir(path.join(dir, f)).catch(() => {});
     state = null;
     message = '';
   }
@@ -203,7 +243,7 @@ function createVoiceInstaller({ dir, fetch, catalog, runSelfTest, createWriteStr
     if (path.resolve(newDir) === path.resolve(dir)) return;
     if (fs.existsSync(dir)) {
       await fsp.mkdir(path.dirname(newDir), { recursive: true });
-      if (fs.existsSync(newDir)) throw new Error('There is already a "Makise Voice" folder there. Remove or rename it first.');
+      if (fs.existsSync(newDir)) throw new Error(`There is already a "${kind.folder}" folder there. Remove or rename it first.`);
       onProgress({ step: 'Moving the voice files', overall: 0 });
       try {
         // Same drive: instant. A server that has just been stopped can hold its files for a moment: wait it out.
@@ -236,4 +276,4 @@ function createVoiceInstaller({ dir, fetch, catalog, runSelfTest, createWriteStr
   return { status, install, cancel, remove, move, setDir };
 }
 
-module.exports = { createVoiceInstaller, silentWav, hasNvidiaGpu };
+module.exports = { createVoiceInstaller, silentWav, hasNvidiaGpu, WHISPER_KIND, SPEECH_KIND };

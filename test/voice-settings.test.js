@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const { VOICE_DEFAULTS, sanitizeVoiceSettings } = require('../voice/settings.js');
 
 test('defaults', () => {
-  assert.deepEqual(VOICE_DEFAULTS, { voiceInput: false, wakeWords: true, micDeviceId: '', voiceEngine: 'cpu', voiceDir: '' });
+  assert.deepEqual(VOICE_DEFAULTS, { voiceInput: false, wakeWords: true, micDeviceId: '', voiceEngine: 'cpu', voiceDir: '',
+    speechEngine: 'cpu', speechDir: '', voiceNameBefore: '' });
 });
 
 test('keeps valid values', () => {
@@ -19,4 +20,13 @@ test('drops invalid values and unknown keys', () => {
 
 test('never accepts voiceDir from the page', () => {
   assert.deepEqual(sanitizeVoiceSettings({ voiceDir: 'C:\\Windows' }), {});
+});
+
+test('never accepts speechDir or voiceNameBefore from the page', () => {
+  assert.deepEqual(sanitizeVoiceSettings({ speechDir: 'C:\\Windows', voiceNameBefore: 'x' }), {});
+});
+
+test('keeps a valid speech engine, drops others', () => {
+  assert.deepEqual(sanitizeVoiceSettings({ speechEngine: 'gpu' }), { speechEngine: 'gpu' });
+  assert.deepEqual(sanitizeVoiceSettings({ speechEngine: 'tpu' }), {});
 });

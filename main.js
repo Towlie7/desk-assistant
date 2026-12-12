@@ -21,7 +21,9 @@ const { createRunner } = require('./tools/runner');
 const { searchSessions } = require('./memory/search');
 const { memoryInstructions, factsSection, recallSection, factsWithinBudget } = require('./memory/prompt');
 const { claudeRequest, trimmedHistory, usageLine } = require('./chat/claude');
-const { createVoiceInstaller, silentWav, hasNvidiaGpu } = require('./voice/installer');
+const { createVoiceInstaller, silentWav, hasNvidiaGpu, SPEECH_KIND } = require('./voice/installer');
+const speechCatalog = require('./voice/speech-catalog');
+const { voiceLabel, voiceAfterInstall, voiceAfterRemove } = require('./voice/speech-voices');
 const { createWhisperEngine } = require('./voice/engine');
 const voiceCatalog = require('./voice/catalog');
 
@@ -503,6 +505,14 @@ function resolveAppPath(urlString) {
       const inside = path.relative(base, full);
       return !inside || inside.startsWith('..') || path.isAbsolute(inside) ? null : full;
     }
+    if (first === 'speechdata') {   // her natural voice, from wherever it was installed
+      const inner = rel.slice('speechdata'.length).replace(/^\/+/, '');
+      if (!inner) return null;
+      const base = speechDirPath();
+      const full = path.resolve(base, inner);
+      const inside = path.relative(base, full);
+      return !inside || inside.startsWith('..') || path.isAbsolute(inside) ? null : full;
+    }
     if (first === 'usermodels') {
       const inner = rel.slice('usermodels'.length).replace(/^\/+/, '');
       if (!inner) return null;
@@ -546,7 +556,13 @@ if (gotLock) {
     protocol.handle('app', (req) => {
       const full = resolveAppPath(req.url);
       if (!full) return new Response('Not found', { status: 404 });
-      return net.fetch(pathToFileURL(full).toString());
+      return net.fetch(pathToFileURL(full).toString()).then((r) => {
+        // These two let her voice engine use several CPU threads. Everything her pages load comes from app://.
+        const headers = new Headers(r.headers);
+        headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+        headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
+        return new Response(r.body, { status: r.status, headers });
+      });
     });
 
     loadSettings();
@@ -612,6 +628,7 @@ app.on('window-all-closed', () => app.quit());
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   if (voice) { voice.engine.stop(); voice.installer.cancel(); }
+  if (speechInstaller) speechInstaller.cancel();
   if (cursorTimer) clearInterval(cursorTimer);
   if (updater) updater.stop();
   if (memoryStore) memoryStore.endSession();
@@ -842,6 +859,129 @@ ipcMain.handle('voice:chooseDir', async () => {
   pushSettings();
   pushVoiceStatus();
   return { dir: path.join(chosen, VOICE_FOLDER) };
+});
+
+// ------------------------------------------------------------------ her natural voice
+// Kokoro, downloaded on request into a "Makise Speech" folder of its own (so removing it never touches voice
+// input). Only the files are handled here: her page runs the engine (renderer/speech) and reads them over
+// app://local/speechdata/.
+
+let speechInstaller = null;   // made on first use
+let speechProblem = '';       // why the engine last failed in her page, shown in Settings
+
+const speechBaseDir = () => settings.speechDir || path.join(app.getPath('userData'), 'speech');
+function speechDirPath() { return path.join(speechBaseDir(), SPEECH_KIND.folder); }
+const speechSizes = () => Object.fromEntries(Object.entries(speechCatalog).map(([k, items]) => [k, items.reduce((n, i) => n + i.size, 0)]));
+
+// The downloads were already checked; this makes sure the model really is on disk. Whether the engine runs is
+// found out by her page, which falls back to the Windows voice if it does not.
+async function speechSelfTest({ engine, modelPath }) {
+  const { size } = await fs.promises.stat(modelPath);
+  if (size !== speechCatalog[engine][0].size) throw new Error('The voice model on disk is incomplete. Try again.');
+}
+
+function speechFiles() {
+  if (!speechInstaller) {
+    speechInstaller = createVoiceInstaller({
+      dir: speechDirPath(), fetch: (url, opts) => net.fetch(url, opts), catalog: speechCatalog,
+      runSelfTest: speechSelfTest, kind: SPEECH_KIND
+    });
+  }
+  return speechInstaller;
+}
+
+function speechStatus() {
+  const { modelPath, voices = [], ...s } = speechFiles().status();
+  return { ...s, voices: voices.map((id) => ({ id, label: voiceLabel(id) })), sizes: speechSizes(), engineProblem: speechProblem };
+}
+const toPages = (channel, data) => { for (const w of [win, settingsWin]) if (w && !w.isDestroyed()) w.webContents.send(channel, data); };
+const pushSpeechStatus = () => toPages('speech:status', speechStatus());
+const sendSpeechProgress = (p) => toPages('speech:progress', p);
+
+// Her page lets go of the engine before its files change. Waits for its answer, but never long.
+function releaseSpeech() {
+  if (!win || win.isDestroyed()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(timer); ipcMain.removeListener('speech:released', done); resolve(); };
+    const timer = setTimeout(done, 2000);
+    ipcMain.once('speech:released', done);
+    win.webContents.send('speech:release');
+  });
+}
+
+ipcMain.handle('speech:status', () => speechStatus());
+
+ipcMain.handle('speech:install', async (_e, engine) => {
+  if (engine !== 'gpu' && engine !== 'cpu') return { error: 'Unknown speech engine.' };
+  const installer = speechFiles();
+  const run = installer.install(engine, sendSpeechProgress);
+  pushSpeechStatus();
+  try {
+    await run;
+    await releaseSpeech();         // an engine that was already running still has the old model
+    speechProblem = '';
+    Object.assign(settings, { speechEngine: engine }, voiceAfterInstall(settings));
+    saveSettings();
+    pushSettings();
+    return { ok: true };
+  } catch (err) {
+    return { error: err.message };
+  } finally {
+    pushSpeechStatus();
+  }
+});
+
+ipcMain.on('speech:cancel', () => { if (speechInstaller) speechInstaller.cancel(); });
+
+ipcMain.handle('speech:remove', async () => {
+  const installer = speechFiles();
+  await releaseSpeech();
+  try {
+    await installer.remove();
+    speechProblem = '';
+    Object.assign(settings, voiceAfterRemove(settings));
+    saveSettings();
+    pushSettings();
+    return { ok: true };
+  } catch (err) {
+    return { error: 'Could not delete the voice files: ' + err.message };
+  } finally {
+    pushSpeechStatus();
+  }
+});
+
+// Pick the folder the natural voice lives in. If it is already installed, it moves there.
+ipcMain.handle('speech:chooseDir', async () => {
+  const installer = speechFiles();
+  const r = await dialog.showOpenDialog(settingsWin && !settingsWin.isDestroyed() ? settingsWin : win, {
+    title: 'Where should her natural voice go?',
+    defaultPath: speechBaseDir(),
+    properties: ['openDirectory', 'createDirectory']
+  });
+  if (r.canceled || !r.filePaths[0]) return {};
+  const base = r.filePaths[0];
+  // Picking the "Makise Speech" folder itself means its parent.
+  const chosen = path.basename(base) === SPEECH_KIND.folder ? path.dirname(base) : base;
+  await releaseSpeech();
+  try {
+    await installer.move(path.join(chosen, SPEECH_KIND.folder), sendSpeechProgress);
+  } catch (err) {
+    pushSpeechStatus();
+    return { error: 'Could not move the voice files there: ' + err.message };
+  }
+  settings.speechDir = chosen;
+  saveSettings();
+  pushSettings();
+  pushSpeechStatus();
+  return { dir: path.join(chosen, SPEECH_KIND.folder) };
+});
+
+// Her page reports whether the engine worked ('' = it did).
+ipcMain.on('speech:problem', (_e, message) => {
+  const next = typeof message === 'string' ? message.slice(0, 300) : '';
+  if (next === speechProblem) return;
+  speechProblem = next;
+  pushSpeechStatus();
 });
 
 // She heard her name (or the shortcut): start loading the engine while the request is still being said.

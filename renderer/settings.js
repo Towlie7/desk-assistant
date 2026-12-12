@@ -96,6 +96,7 @@
   $('s-prompt').addEventListener('input', countPrompt);
 
   // ---------------------------------------------------------------- voice
+  let sstatus = await window.api.speechStatus();   // her natural voice: what is installed
   function fillVoices() {
     const sel = $('s-voicename');
     const voices = 'speechSynthesis' in window ? speechSynthesis.getVoices() : [];
@@ -106,14 +107,34 @@
     auto.value = '';
     auto.textContent = 'Automatic (best female English voice)';
     sel.appendChild(auto);
+    let list = sel;
+    if (sstatus.voices.length) {               // also while switching engines: the old one still works
+      const group = (label) => { const g = document.createElement('optgroup'); g.label = label; sel.appendChild(g); return g; };
+      const natural = group('Natural');
+      for (const v of sstatus.voices) {
+        const o = document.createElement('option');
+        o.value = 'kokoro:' + v.id;
+        o.textContent = v.label;
+        natural.appendChild(o);
+      }
+      list = group('Windows');
+    }
     [...voices].sort((a, b) => (isEn(b) - isEn(a)) || a.name.localeCompare(b.name)).forEach((v) => {
       const o = document.createElement('option');
       o.value = v.name;
       o.textContent = v.name + ' (' + v.lang + ')';
-      sel.appendChild(o);
+      list.appendChild(o);
     });
     sel.value = keep;
+    if (sel.selectedIndex < 0) sel.value = '';   // a voice that is gone (its files were removed)
+    showPitch();
   }
+  function showPitch() {
+    const natural = $('s-voicename').value.startsWith('kokoro:');
+    $('s-pitch').disabled = natural;
+    $('s-pitchhint').hidden = !natural;
+  }
+  $('s-voicename').addEventListener('change', showPitch);
   if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = fillVoices;
 
   $('s-testvoice').addEventListener('click', () => {
@@ -221,11 +242,84 @@
     if (res && !res.error) { settings = res; showTokenState(); }
   });
 
+  const gb = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round(n / 1e6) + ' MB';
+
+  // ---------------------------------------------------------------- natural voice
+  // Like voice input below: install, remove and moving the files happen at once.
+  const webgpu = !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null));
+  const chosenSpeech = () => (document.querySelector('input[name=sp-engine]:checked') || {}).value || 'cpu';
+  const speechName = (e) => e === 'gpu' ? 'graphics card' : 'CPU';
+  function pickSpeech(e) {
+    for (const r of document.querySelectorAll('input[name=sp-engine]')) r.checked = r.value === e;
+  }
+
+  function showSpeech(s) {
+    const voicesChanged = !!s.voices.length !== !!sstatus.voices.length;
+    sstatus = s;
+    const installing = s.state === 'installing';
+    const ready = s.state === 'ready';
+    $('sp-status').textContent = {
+      none: 'Not installed. Sounds like a person, and her mouth follows the sounds. Runs on this PC.',
+      installing: $('sp-status').dataset.step || 'Installing...',
+      ready: `Ready (${speechName(s.engine)}).` + (s.message ? ` The switch did not work: ${s.message}` : '') +
+        (s.engineProblem ? ` It did not work last time, so she used the Windows voice: ${s.engineProblem}` : ''),
+      problem: 'Problem: ' + (s.message || 'something went wrong.')
+    }[s.state] || '';
+    $('sp-progress').hidden = !installing;
+    $('sp-cancel').hidden = !installing;
+    const switching = ready && chosenSpeech() !== s.engine;
+    $('sp-install').hidden = installing || (ready && !switching);
+    $('sp-install').textContent = switching ? `Switch to ${speechName(chosenSpeech())}` : (s.state === 'problem' ? 'Try again' : 'Download & install');
+    $('sp-gpulabel').textContent = `Graphics card · ${gb(s.sizes.gpu)}`;
+    $('sp-cpulabel').textContent = `CPU · ${gb(s.sizes.cpu)}`;
+    $('sp-enginehint').textContent = webgpu
+      ? 'The graphics card starts speaking sooner. The CPU takes a second or two longer.'
+      : 'No suitable graphics card found, so the CPU is used.';
+    for (const r of document.querySelectorAll('input[name=sp-engine]')) r.disabled = installing || (r.value === 'gpu' && !webgpu);
+    $('sp-dir').value = s.dir || '';
+    $('sp-dir').title = s.dir || '';
+    $('sp-choosedir').disabled = installing;
+    $('sp-removecard').hidden = installing || s.state === 'none';
+    $('sp-removehint').textContent = ready ? `Frees ${gb(s.sizes[s.engine] || 0)}. She goes back to the Windows voice.` : 'Deletes the downloaded files.';
+    if (voicesChanged) fillVoices();
+  }
+  window.api.on('speech:status', showSpeech);
+  window.api.on('speech:progress', (p) => {
+    $('sp-progress').querySelector('i').style.width = Math.round(p.overall * 100) + '%';
+    $('sp-status').dataset.step = `${p.step}… ${Math.round(p.overall * 100)}%`;
+    if (sstatus.state === 'installing') $('sp-status').textContent = $('sp-status').dataset.step;
+  });
+  for (const r of document.querySelectorAll('input[name=sp-engine]')) r.addEventListener('change', () => showSpeech(sstatus));
+
+  // After an install or removal the main process has picked another voice: show it, keeping other unsaved edits.
+  async function speechDone(res) {
+    showSpeech(await window.api.speechStatus());
+    if (res && res.error) { $('sp-status').textContent = res.error === 'cancelled' ? 'Cancelled. Nothing was installed.' : res.error; return; }
+    settings = await window.api.getSettings();
+    $('s-voicename').value = settings.voiceName || '';
+    showPitch();
+  }
+  $('sp-install').addEventListener('click', async () => {
+    $('sp-status').dataset.step = 'Starting…';
+    showSpeech({ ...sstatus, state: 'installing' });
+    speechDone(await window.api.speechInstall(chosenSpeech()));
+  });
+  $('sp-cancel').addEventListener('click', () => window.api.speechCancel());
+  $('sp-remove').addEventListener('click', async () => {
+    const size = sstatus.state === 'ready' ? ` (${gb(sstatus.sizes[sstatus.engine] || 0)})` : '';
+    if (!confirm(`Remove her natural voice${size}? She goes back to the Windows voice; you can install it again any time.`)) return;
+    speechDone(await window.api.speechRemove());
+  });
+  $('sp-choosedir').addEventListener('click', async () => {
+    const res = await window.api.speechChooseDir();
+    showSpeech(await window.api.speechStatus());
+    if (res && res.error) $('sp-status').textContent = res.error;
+  });
+
   // ---------------------------------------------------------------- voice input
   // Install, remove and moving the files happen at once; the switches and microphone are saved with Save.
   let vstatus = await window.api.voiceStatus();
   let lastTried = null;   // engine of the last install attempt, to offer the CPU one if the GPU one failed
-  const gb = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round(n / 1e6) + ' MB';
   const chosenEngine = () => (document.querySelector('input[name=vi-engine]:checked') || {}).value || 'cpu';
   const engineName = (e) => e === 'gpu' ? 'NVIDIA GPU' : 'CPU';
 
@@ -328,6 +422,10 @@
     $('s-voice').checked = !!settings.voiceEnabled;
     fillVoices();
     $('s-voicename').value = settings.voiceName || '';
+    if ($('s-voicename').selectedIndex < 0) $('s-voicename').value = '';
+    showPitch();
+    if (!document.querySelector('input[name=sp-engine]:checked')) pickSpeech(sstatus.state === 'ready' ? sstatus.engine : (webgpu ? 'gpu' : 'cpu'));
+    showSpeech(sstatus);
     $('s-pitch').value = settings.voicePitch || 1.1;
     $('s-rate').value = settings.voiceRate || 1.05;
     $('vi-on').checked = !!settings.voiceInput;
@@ -379,9 +477,9 @@
   }
   // Typing in the token box during an update check is not a change to the rest, but it is still unsaved.
   // Facts and past conversations (.mem-live) are saved as they change, so they are not unsaved settings.
-  const isSetting = (t) => t.matches('input, textarea, select') && t.name !== 'vi-engine' && !t.closest('.mem-live');
+  const isSetting = (t) => t.matches('input, textarea, select') && t.name !== 'vi-engine' && t.name !== 'sp-engine' && !t.closest('.mem-live');
   $('pages').addEventListener('input', (e) => { if (isSetting(e.target)) markDirty(); });
-  $('pages').addEventListener('change', (e) => { if (isSetting(e.target)) markDirty(); });   // the engine is a choice for Install, not a setting
+  $('pages').addEventListener('change', (e) => { if (isSetting(e.target)) markDirty(); });   // the engines are choices for Install, not settings
 
   // ---------------------------------------------------------------- memory
   const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); };
