@@ -161,6 +161,32 @@ her face and posture keep the mood. With **Idle animations** off, only her face,
 Switch the whole thing off with **Moods** (right-click menu or Settings > Behaviour); preview each one with
 right-click > **Play mood**.
 
+### Reactions (speaking up on her own)
+
+She sometimes acts without being asked: she greets you when you come back after 15 minutes or more, nudges you
+after two hours without a break, remarks on the morning, midday and the small hours, and now and then shares a
+thought. Click her or pick her up and she reacts to that too. With the chat closed, what she says appears in a
+speech bubble above her head: click it to open the chat and answer.
+
+Settings > **Reactions** (or right-click > **Speaks up on her own**) sets how often:
+
+| Level | Lines a day, at most | Time between them, at least | About |
+|---|---|---|---|
+| Off | none | | nothing, clicks and drags included |
+| Quiet | 3 | 2 hours | your return, long work |
+| Normal | 8 | 45 minutes | everything |
+| Chatty | 20 | 15 minutes | everything |
+
+She stays silent while a fullscreen app, game, video or presentation is in front, while another program uses the
+microphone (a call), while you are talking with her, and while you are away. Otherwise she waits for a short pause
+in your typing. She may miss a fullscreen video on a second monitor while you work on the first.
+
+Her lines come from Google Gemini (with the key and model under AI service), from the AI you chat with, or only from
+the built-in ones; about one in three is built-in in any case, and a built-in line steps in when the AI does not
+answer. Such a request holds her personality, what happened ("the user came back after 3 hours"), the time, her last
+few lines and, unless you switch it off, the facts she remembers about you. It never holds anything about your
+windows, programs, clipboard or screen. You can add lines of your own, which stay on your PC.
+
 ## Animation clips
 
 Besides her built-in gestures she can play animation clips: `.vrma` files (VRM Animation), the format VRoid
@@ -243,7 +269,9 @@ Other settings (personality prompt, framing, turning the model around) are in th
       tuning.js        Numbers you are likely to tweak
       mood/            Moods: reading the mood tags, guessing a mood, speaking a reply mood by mood,
                        blending moods, her mood faces, the blush and the mood gestures
+      reactions/       The speech bubble, and the hop or tilt when she is clicked or picked up
     mood/prompt.js     The mood-tag instruction added to the system prompt
+    reactions/         Speaking up on her own: the rules and limits, her lines, the AI request, the busy check
     updater.js         Checks GitHub for new versions and installs them
     scripts/release.js Builds the installer and uploads it to a draft GitHub release (npm run release,
                        or npm run release:private for the build with your models, to the private repository)

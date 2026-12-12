@@ -17,6 +17,7 @@
     <symbol id="i-update" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4.5h-4.5"/></symbol>
     <symbol id="i-memory" viewBox="0 0 24 24"><path d="M6.5 3.5h11v17l-5.5-3.6-5.5 3.6z"/><path d="M9.5 8h5M9.5 11h3.5"/></symbol>
     <symbol id="i-tools" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5l-5.6 5.6a1.6 1.6 0 0 0 2.3 2.3l5.6-5.6a4 4 0 0 0 5-5.4l-2.5 2.5-2.2-.6-.6-2.2z"/></symbol>
+    <symbol id="i-react" viewBox="0 0 24 24"><path d="M4 4.5h16v11h-6.5L9 20v-4.5H4z"/><path d="M8.5 10h.01M12 10h.01M15.5 10h.01"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
@@ -41,6 +42,7 @@
         <button class="tab" role="tab" data-page="updates"><svg><use href="#i-update"/></svg><span class="no" aria-hidden="true">No.6</span>Updates<span id="updDot" class="dot" hidden></span></button>
         <button class="tab" role="tab" data-page="memory"><svg><use href="#i-memory"/></svg><span class="no" aria-hidden="true">No.7</span>Memory</button>
         <button class="tab" role="tab" data-page="tools"><svg><use href="#i-tools"/></svg><span class="no" aria-hidden="true">No.8</span>Tools</button>
+        <button class="tab" role="tab" data-page="react"><svg><use href="#i-react"/></svg><span class="no" aria-hidden="true">No.9</span>Reactions</button>
       </div>
       <div class="side-foot" id="s-versionshort"></div>
     </nav>
@@ -317,6 +319,46 @@
             <div class="mem-head"><b>Timers and reminders</b><small id="t-count"></small></div>
             <ul id="t-pending" class="mem-list"></ul>
             <small id="t-none" class="hint">None set. Ask her: "remind me at 18:30 to call mom".</small>
+          </div>
+        </section>
+
+        <!-- Reactions -->
+        <section class="page" data-page="react" data-title="Reactions" data-sub="When she speaks up on her own. Never in fullscreen apps or calls.">
+          <div class="card">
+            <div class="field"><span class="label">How often</span>
+              <div class="seg" role="radiogroup" aria-label="How often she speaks up">
+                <label><input type="radio" name="r-level" value="off"><span>Off</span></label>
+                <label><input type="radio" name="r-level" value="quiet"><span>Quiet</span></label>
+                <label><input type="radio" name="r-level" value="normal"><span>Normal</span></label>
+                <label><input type="radio" name="r-level" value="chatty"><span>Chatty</span></label>
+              </div>
+              <small id="r-levelhint"></small>
+            </div>
+            <small id="r-cantcheck" class="hint" hidden>Windows could not tell her whether a fullscreen app is open, so she stays quiet to be safe. Clicks and drags still work.</small>
+          </div>
+          <div class="card">
+            <label class="field"><span class="label">Her own lines come from</span>
+              <select id="r-source">
+                <option value="gemini">Google Gemini, with some built-in lines</option>
+                <option value="chat">The AI you chat with, with some built-in lines</option>
+                <option value="builtin">Built-in lines only</option>
+              </select>
+              <small id="r-sourcehint"></small>
+            </label>
+            <label class="switchrow">
+              <span><b>Let her use what she remembers about you</b><small>Sends your saved facts along, so her lines can be personal.</small></span>
+              <input id="r-facts" type="checkbox" class="switch">
+            </label>
+          </div>
+          <div class="card">
+            <label class="field"><span class="label">Your own lines <em>one per line</em></span>
+              <textarea id="r-lines" rows="4" maxlength="4000" spellcheck="false" placeholder="back: Took you long enough.&#10;Did you know octopuses have three hearts?"></textarea>
+              <small>Start a line with back:, work:, morning:, midday:, night:, click: or drag: to say when. They stay on this PC.</small>
+            </label>
+          </div>
+          <div class="card status-card">
+            <div><b>Try it</b><small id="r-trynote">She says one line right away. It does not count towards the day.</small></div>
+            <div class="actions"><button id="r-try" class="ghost" type="button"><svg><use href="#i-play"/></svg>Say something now</button></div>
           </div>
         </section>
 

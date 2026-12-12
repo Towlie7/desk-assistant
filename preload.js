@@ -4,7 +4,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 // Messages the main process may push to the page.
 const EVENTS = ['cursor', 'chat:delta', 'settings:changed', 'ui:toggleChat', 'ui:cleared', 'ui:testVoice', 'settings:focus', 'ui:gesture', 'ui:mood', 'ui:clip', 'update:status', 'voice:progress', 'voice:status', 'ui:pushToTalk',
   'speech:status', 'speech:progress', 'speech:release',
-  'tools:confirm', 'tools:expired', 'tools:closed', 'tools:react', 'tools:due', 'tools:showChat', 'tools:changed'];
+  'tools:confirm', 'tools:expired', 'tools:closed', 'tools:react', 'tools:due', 'tools:showChat', 'tools:changed',
+  'reactions:line'];
 
 contextBridge.exposeInMainWorld('api', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -46,6 +47,12 @@ contextBridge.exposeInMainWorld('api', {
   speechChooseDir: () => ipcRenderer.invoke('speech:chooseDir'),
   speechReleased: () => ipcRenderer.send('speech:released'),
   speechProblem: (message) => ipcRenderer.send('speech:problem', message),
+  reactionTouch: (kind, opening) => ipcRenderer.invoke('reactions:touch', kind, opening === true),
+  reactionBlocked: (blocked) => ipcRenderer.send('reactions:blocked', blocked === true),
+  reactionShown: (id, ok) => ipcRenderer.send('reactions:shown', id, ok === true),
+  reactionSayNow: () => ipcRenderer.invoke('reactions:sayNow'),
+  reactionStatus: () => ipcRenderer.invoke('reactions:status'),
+  setBubble: (height) => ipcRenderer.send('window:setBubble', height),
   setExpanded: (v) => ipcRenderer.send('window:setExpanded', v),
   dragStart: () => ipcRenderer.send('window:dragStart'),
   dragMove: () => ipcRenderer.send('window:dragMove'),

@@ -24,6 +24,8 @@ import { createMoodDirector, holdAfterReading, HOLD_AFTER_SPEECH } from './mood/
 import { faceValues, faceBlush, registerMoodExpressions } from './mood/faces.js';
 import { createBlush } from './mood/blush.js';
 import { MOOD_BODY, moodPosture, headMove } from './mood/body.js';
+import { createBubble } from './reactions/bubble.js';
+import { createNudge } from './reactions/nudge.js';
 const { VRMLoaderPlugin, VRMUtils } = VRMNS;
 
 const $ = (id) => document.getElementById(id);
@@ -39,6 +41,7 @@ let drag = null;                       // set while she is being dragged
 const hover = { x: 0, y: 0, dirty: false, overPanel: false };   // where the mouse is, for click-through
 let clickThrough = null;               // are mouse clicks currently passing through the window?
 const pickBuf = new Uint8Array(24 * 24 * 4);
+const nudge = createNudge();           // a small hop or tilt when she is clicked or picked up
 
 // ---------------------------------------------------------------- 3D scene
 const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
@@ -1621,7 +1624,7 @@ function updateHover() {
 document.addEventListener('mousemove', (e) => {
   hover.x = e.clientX;
   hover.y = e.clientY;
-  hover.overPanel = !!(e.target.closest && e.target.closest('#chat'));
+  hover.overPanel = !!(e.target.closest && e.target.closest('#chat, #bubble'));
   hover.dirty = true;
 });
 document.documentElement.addEventListener('mouseleave', () => { hover.dirty = false; setThrough(settings.clickThrough !== false); });
@@ -1651,14 +1654,15 @@ function frame(now = 0) {
   const lips = lipShapes(t, dt);
   // A static model (a .glb/.gltf with no VRM skeleton) floats: a slow, uneven rise and fall with a gentle sway.
   const bob = vrm ? 0 : Math.sin(t * 1.1) * 0.06 + 0.015 * wobble(t * 0.4, 60) + (talking ? Math.abs(Math.sin(t * 9)) * 0.025 : 0);
-  pivot.position.y = bob;
+  const shove = nudge.update(dt);
+  pivot.position.y = bob + shove.y;
   pivot.rotation.x = vrm ? 0 : Math.sin(t * 1.1 - 0.9) * 0.025;   // tips a little as she rises and sinks
   pivot.position.x = pace.x * paceW;
   pivot.rotation.y = THREE.MathUtils.degToRad(settings.modelRotation || 0)
     + (vrm ? look.x * 0.06 : Math.sin(t * 0.7) * 0.05 + look.x * 0.2)
     + pace.yaw * paceW;
   tilt += ((state === 'thinking' ? 0.07 : 0) - tilt) * (1 - Math.exp(-dt * 6));
-  pivot.rotation.z = tilt + (vrm ? 0 : Math.sin(t * 0.55) * 0.03);
+  pivot.rotation.z = tilt + shove.tilt + (vrm ? 0 : Math.sin(t * 0.55) * 0.03);
 
   if (vrm) {
     breathPhase += dt * (1.45 + 0.25 * wobble(t * 0.3, 20));      // breathing is never perfectly regular
@@ -1880,14 +1884,14 @@ stage.addEventListener('pointermove', (e) => {
   drag.moved += Math.abs(dx) + Math.abs(dy);
   if (drag.moved > 6) {
     stage.classList.add('dragging');
-    if (!drag.started) { drag.started = true; window.api.dragStart(); }   // the main process follows the cursor itself
+    if (!drag.started) { drag.started = true; window.api.dragStart(); touched('drag'); }   // the main process follows the cursor itself
     window.api.dragMove();
   }
   drag.x = e.screenX; drag.y = e.screenY;
 });
 const endDrag = (clicked) => {
-  if (drag && drag.started) window.api.dragEnd();
-  if (clicked && drag && drag.moved <= 6) toggleChat();
+  if (drag && drag.started) { window.api.dragEnd(); putDown(); }
+  if (clicked && drag && drag.moved <= 6) { toggleChat(); touched('click'); }
   drag = null;
   stage.classList.remove('dragging');
 };
@@ -1902,6 +1906,7 @@ let chatOpen = false;
 function toggleChat(force) {
   chatOpen = typeof force === 'boolean' ? force : !chatOpen;
   chat.hidden = !chatOpen;
+  if (chatOpen) bubble.hide();          // the line is in the chat too
   window.api.setExpanded(chatOpen);
   chrome.setChatOpen(chatOpen);
   if (chatOpen) { setTimeout(() => input.focus(), 50); }
@@ -2162,6 +2167,60 @@ window.api.on('tools:due', ({ text }) => {
   react('surprised', 'tap', 8);
   if (settings.voiceEnabled && !busy) speak(text, [{ mood: settings.moods !== false ? 'surprised' : null, text }]);
 });
+
+// ---------------------------------------------------------------- acting on her own
+// The main process decides when (reactions/*.js). Here: showing and saying the line, and clicks and drags.
+const bubble = createBubble({
+  el: $('bubble'),
+  setHeight: (h) => {
+    // Seen full length there is empty space over her head, so the bubble comes down into it.
+    const room = h && Math.max(0, h - (settings.framing === 'upper' ? 0 : Math.round(stage.clientHeight * 0.1)));
+    if (h) document.documentElement.style.setProperty('--bubble-h', room + 'px');
+    window.api.setBubble(room);
+  },
+  onOpen: () => toggleChat(true),
+  isSpeaking: () => !!speechToken
+});
+
+// In the middle of something with you: she does not start on anything else.
+const inConversation = () => busy || !!speechToken || state !== 'idle' || sendQueue.pending > 0 || toolCards.size > 0 ||
+  ['recording', 'transcribing'].includes(listener.state);
+let toldBlocked = null;
+setInterval(() => {
+  const b = inConversation();
+  if (b !== toldBlocked) { toldBlocked = b; window.api.reactionBlocked(b); }
+}, 500);
+
+function sayOnHerOwn({ text, mood: lineMood }) {
+  const m = settings.moods !== false ? lineMood || guessMood(text) : null;
+  addMsg('bot', text);                  // always in the chat, so you can still find it later
+  if (!chatOpen) bubble.show(text);
+  if (settings.voiceEnabled) speak(text, [{ mood: m, text }]);
+  else if (m) react(m, null, holdAfterReading(text.length));
+}
+window.api.on('reactions:line', (line) => {
+  const ok = !inConversation();
+  if (ok) sayOnHerOwn(line);
+  window.api.reactionShown(line.id, ok);
+});
+
+// Clicked or picked up: a small movement and a look, and now and then a line.
+let heldUp = false;                     // she minded being picked up, so she also minds being put down
+async function touched(kind) {
+  if (inConversation()) return;
+  const r = await window.api.reactionTouch(kind, kind === 'click' && chatOpen);
+  if (!r.react || inConversation()) return;
+  if (settings.idleGestures !== false) nudge.kick(kind === 'drag' ? 'lift' : r.poked ? 'poked' : 'click');
+  if (kind === 'drag') heldUp = !!drag;
+  if (r.line) sayOnHerOwn(r.line);
+  else if (mood.current === 'neutral') react(kind === 'drag' ? 'surprised' : 'curious', null, kind === 'drag' ? 30 : 3);
+}
+function putDown() {
+  if (!heldUp) return;
+  heldUp = false;
+  if (settings.idleGestures !== false) nudge.kick('drop');
+  if (!inConversation() && !bubble.visible) react('annoyed', null, 3);
+}
 
 $('sendBtn').addEventListener('click', sendMessage);
 input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) sendMessage(); });

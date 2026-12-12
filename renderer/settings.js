@@ -18,6 +18,7 @@
     try { localStorage.setItem('settingsPage', page.dataset.page); } catch { /* not important */ }
     if (page.dataset.page === 'memory') fillMemory();
     if (page.dataset.page === 'tools') fillPending();
+    if (page.dataset.page === 'react') window.api.reactionStatus().then((s) => { $('r-cantcheck').hidden = s.canCheck !== false; });
   }
   tabs.forEach((t) => t.addEventListener('click', () => showPage(t.dataset.page)));
   // Up and down arrows move between sections, like a list.
@@ -442,6 +443,7 @@
     $('s-memkeep').checked = settings.memoryKeepSessions !== false;
     $('s-through').checked = settings.clickThrough !== false;
     fillTools();
+    fillReactions();
     $('s-scale').value = settings.modelScale || 1;
     for (const r of document.querySelectorAll('input[name=framing]')) r.checked = r.value === settings.framing;
     for (const r of document.querySelectorAll('input[name=theme]')) r.checked = r.value === settings.theme;
@@ -612,6 +614,47 @@
   async function fillPending() { showPending((await window.api.toolsList()).pending); }
   window.api.on('tools:changed', (t) => showPending(t.pending));
 
+  // ---------------------------------------------------------------- acting on her own
+  const LEVEL_HINT = {
+    off: 'She only talks when you talk to her, and ignores clicks and drags.',
+    quiet: 'At most 3 lines a day, at least 2 hours apart: when you come back, and when you have worked for long.',
+    normal: 'At most 8 lines a day, at least 45 minutes apart: also the time of day, and a thought now and then.',
+    chatty: 'At most 20 lines a day, at least 15 minutes apart.'
+  };
+  const chosenLevel = () => (document.querySelector('input[name=r-level]:checked') || {}).value || settings.reactionLevel;
+  function showReactionHints() {
+    $('r-levelhint').textContent = LEVEL_HINT[chosenLevel()] || '';
+    const source = $('r-source').value;
+    const id = source === 'chat' ? settings.provider : 'gemini';
+    const p = settings.providers[id] || {};
+    $('r-sourcehint').textContent = source === 'builtin' ? 'Free, and works offline.'
+      : id !== 'ollama' && !p.hasKey ? `No API key for ${p.label} yet, so she uses built-in lines. Add one under AI service.`
+      : id === 'gemini' ? 'Uses your Gemini key and model. Free if its Google project has no billing; the limit is shared with Gemini chats, and Google may use what is sent to improve its products.'
+      : id === 'ollama' ? `Uses ${p.label}. Free, and nothing leaves this PC.`
+      : `Uses ${p.label}. A few short requests a day, at that service's price.`;
+    $('r-facts').disabled = source === 'builtin';
+  }
+  function fillReactions() {
+    for (const r of document.querySelectorAll('input[name=r-level]')) r.checked = r.value === settings.reactionLevel;
+    $('r-source').value = settings.reactionSource;
+    $('r-facts').checked = settings.reactionFacts !== false;
+    $('r-lines').value = settings.reactionLines || '';
+    showReactionHints();
+  }
+  for (const r of document.querySelectorAll('input[name=r-level]')) r.addEventListener('change', showReactionHints);
+  $('r-source').addEventListener('change', showReactionHints);
+  $('r-try').addEventListener('click', async () => {
+    const btn = $('r-try'), note = $('r-trynote');
+    btn.disabled = true;
+    note.textContent = 'Thinking...';
+    try {
+      const res = await window.api.reactionSayNow();
+      note.textContent = (res.from === 'ai' ? 'That one came from the AI.'
+        : res.from === 'builtin' ? 'That was a built-in line.' + (res.note ? ' The AI did not answer: ' + res.note : '')
+        : res.note) + (dirty ? ' Save first to try your changes.' : '');
+    } catch { note.textContent = 'That did not work. Try again in a moment.'; } finally { btn.disabled = false; }
+  });
+
   async function save() {
     const btn = $('s-save');
     btn.disabled = true;
@@ -641,6 +684,10 @@
         toolModes: chosenModes(),
         weatherCity: $('t-city').value,
         weatherUnit: $('t-unit').value,
+        reactionLevel: chosenLevel(),
+        reactionSource: $('r-source').value,
+        reactionFacts: $('r-facts').checked,
+        reactionLines: $('r-lines').value,
         clickThrough: $('s-through').checked,
         autoUpdate: $('s-autoupdate').checked,
         updateRepo: $('s-repo').value,
@@ -657,6 +704,7 @@
       showProvider(editingProvider);
       showTokenState();
       $('t-city').value = settings.weatherCity || '';
+      showReactionHints();
       $('s-repo').value = settings.updateRepo || '';
       updateScaleHint();
       dirty = false;
