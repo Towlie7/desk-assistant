@@ -13,6 +13,8 @@ import { createListener } from './voice/listener.js';
 import { createSendQueue } from './voice/queue.js';
 import { parseReply, createTagStripper } from './mood/tags.js';
 import { guessMood } from './mood/guess.js';
+import { tuneGestures } from './mood/liveliness.js';
+import { chooseVoice } from './speech/voice-choice.js';
 import { createSectionSpeaker } from './mood/speaker.js';
 import { createSpeechEngine } from './speech/engine.js';
 import { createNaturalSynth } from './speech/natural.js';
@@ -1184,7 +1186,7 @@ function pickArm(t) {
   const idleClips = clipList.filter((c) => c.idle);
   refreshClips();                                                                 // picks up newly added clips for next time
   if (clips && idleClips.length) options.push(['clip', 0.15]);                    // a clip from animations\idle
-  const name = pickWeighted(options, armCh.name);
+  const name = pickWeighted(tuneGestures(options, settings.active.gestures), armCh.name);
   if (name === 'clip') { startClip(idleClips[Math.floor(Math.random() * idleClips.length)].url, false, false); return; }
   const dur = { none: [4, 8], hips: [7, 11], back: [8, 13], front: [7, 11], hair: [4.4, 4.4], armswing: [5, 8], pace: [1, 1], drink: [DRINK_LENGTH + 0.2, DRINK_LENGTH + 0.2], inspect: [INSPECT_LENGTH + 0.2, INSPECT_LENGTH + 0.2] }[name];
   Object.assign(armCh, { name, t0: t, until: t + between(dur[0], dur[1]), side: Math.random() < 0.5 ? 'left' : 'right' });
@@ -1193,7 +1195,7 @@ function pickArm(t) {
   if (name === 'inspect') lastInspectAt = t;
 }
 function pickLeg(t) {
-  const name = pickWeighted([['none', 0.35], ['tap', 0.35], ['legswing', 0.3]], legCh.name);
+  const name = pickWeighted(tuneGestures([['none', 0.35], ['tap', 0.35], ['legswing', 0.3]], settings.active.gestures), legCh.name);
   const dur = { none: [5, 9], tap: [4, 6.5], legswing: [5, 8] }[name];
   Object.assign(legCh, { name, t0: t, until: t + between(dur[0], dur[1]), side: Math.random() < 0.5 ? 'left' : 'right' });
 }
@@ -1423,7 +1425,8 @@ let moodStrikeAt = Infinity, moodHead = null;
 const moodOwns = (ch) => ch.mood === ch.t0;
 function strikeMoodGesture(t) {
   moodStrikeAt = Infinity;
-  const b = MOOD_BODY[mood.current] || {};
+  const calm = settings.active.gestures === 'calm';   // a calm mode: no foot tapping, and each gesture once
+  const b = { ...MOOD_BODY[mood.current], ...(calm ? { leg: undefined } : {}) };
   if (!vrm || !gestureData.ready || settings.idleGestures === false) return;
   let len = 0;
   // The last mood's gesture ends with it: a mood without one relaxes her arms (or leg).
@@ -1439,7 +1442,7 @@ function strikeMoodGesture(t) {
     len = Math.max(len, MOOD_GESTURE_LENGTH[b.leg]);
     Object.assign(legCh, { name: b.leg, t0: t, mood: t, until: t + MOOD_GESTURE_LENGTH[b.leg], side: Math.random() < 0.5 ? 'left' : 'right' });
   }
-  if (len) moodStrikeAt = t + len + between(8, 12);
+  if (len && !calm) moodStrikeAt = t + len + between(8, 12);
 }
 
 // Moods switched off: back to neutral, and the gestures and head moves a mood started end now.
@@ -1929,16 +1932,25 @@ window.api.speechStatus().then((s) => { speechFiles = s; });
 // The main process is about to move, replace or delete the files.
 window.api.on('speech:release', () => { stopSpeaking(); speechEngine.stop(); window.api.speechReleased(); });
 
+// The voice of the reply being spoken, { name, pitch, rate }: chosen when it starts, so switching her mode halfway
+// does not change it. active: the mode the reply was written in (settings.active), or just { voice }.
+let chosen = { name: '', pitch: 1.1, rate: 1.05 };
+function voiceFor(active) {
+  const usual = { name: settings.voiceName || '', pitch: Number(settings.voicePitch) || 1.1, rate: Number(settings.voiceRate) || 1.05 };
+  return chooseVoice(usual, active.voice, (name) => (name.startsWith('kokoro:')
+    ? speechFiles.voices.some((v) => 'kokoro:' + v.id === name)
+    : speechSynthesis.getVoices().some((v) => v.name === name)));
+}
+
 // The id of the natural voice to use, or null for a Windows voice (also when its files are gone).
-function naturalVoice() {
-  const name = settings.voiceName || '';
+function naturalVoice({ name } = chosen) {
   if (!name.startsWith('kokoro:')) return null;
   const id = name.slice('kokoro:'.length);
   return speechFiles.voices.some((v) => v.id === id) ? id : null;
 }
 // Loading takes a few seconds, so it starts as soon as an answer is on its way.
-function warmSpeech() {
-  if (!naturalVoice()) return;
+function warmSpeech(voice = voiceFor(settings.active)) {
+  if (!naturalVoice(voice)) return;
   speechEngine.warm({
     device: speechFiles.engine === 'gpu' ? 'webgpu' : 'wasm',
     modelUrl: 'app://local/speechdata/' + speechFiles.modelFile,
@@ -1959,8 +1971,8 @@ function pickDefaultVoice(voices) {
 }
 function getVoice() {
   const voices = speechSynthesis.getVoices();
-  if (settings.voiceName) {
-    const name = settings.voiceName.startsWith('kokoro:') ? settings.voiceNameBefore : settings.voiceName;
+  if (chosen.name) {
+    const name = chosen.name.startsWith('kokoro:') ? settings.voiceNameBefore : chosen.name;
     const v = voices.find((x) => x.name === name);
     if (v) return v;
   }
@@ -1972,8 +1984,8 @@ function windowsUtterance(text) {
   const u = new SpeechSynthesisUtterance(text);
   const voice = getVoice();
   if (voice) { u.voice = voice; u.lang = voice.lang; }
-  u.pitch = Number(settings.voicePitch) || 1.1;
-  u.rate = Number(settings.voiceRate) || 1.05;
+  u.pitch = chosen.pitch;
+  u.rate = chosen.rate;
   windowsMouth.attach(u);
   return u;
 }
@@ -1986,14 +1998,15 @@ const speaker = 'speechSynthesis' in window ? createSectionSpeaker({
   }),
   makeUtterance: (text) => {
     const voice = naturalVoice();
-    return voice ? { natural: true, text, voice, rate: Number(settings.voiceRate) || 1.05 } : windowsUtterance(text);
+    return voice ? { natural: true, text, voice, rate: chosen.rate } : windowsUtterance(text);
   }
 }) : null;
 let speechRun = null, speechToken = null;
 function stopSpeaking() { if (speechRun) speechRun.cancel(); }
-function speak(text, sections = [{ mood: null, text }]) {
+function speak(text, sections = [{ mood: null, text }], active = settings.active) {
   if (!speaker) return;
-  warmSpeech();
+  chosen = voiceFor(active);
+  warmSpeech(chosen);
   const token = speechToken = {};          // only the newest reply may touch the listener and her state
   const finish = () => {
     if (speechToken !== token) return;
@@ -2077,7 +2090,7 @@ async function sendNow({ text, el }) {
     // Mood sections: from her tags, or a guess for any text that came without one.
     const moodsOn = settings.moods !== false;
     const { sections } = parseReply(res.text);
-    const parts = sections.map((s) => ({ mood: moodsOn ? s.mood || guessMood(s.text) : null, text: s.text }));
+    const parts = sections.map((s) => ({ mood: moodsOn ? s.mood || guessMood(s.text, res.active.rare) : null, text: s.text }));
     const shown = parts.map((s) => s.text).join(' ');
     streamEl.textContent = shown || '...';
     if (res.switched) streamEl.append(' ', modeBadge(res.switched));
@@ -2098,7 +2111,7 @@ async function sendNow({ text, el }) {
     // Her face ends on what happened last with her tools: the tool's mood, or annoyed if you declined.
     const lastTool = (res.tools || []).filter((b) => b.kind === 'ok' || b.kind === 'declined').pop();
     const toolMood = !lastTool ? null : lastTool.kind === 'declined' ? 'annoyed' : (TOOL_REACT[lastTool.tool] || [])[0];
-    if (settings.voiceEnabled) speak(shown, parts);
+    if (settings.voiceEnabled) speak(shown, parts, res.active);
     else {
       const last = parts[parts.length - 1];
       if (last && last.mood) setMood(last.mood);
@@ -2202,7 +2215,7 @@ setInterval(() => {
 }, 500);
 
 function sayOnHerOwn({ text, mood: lineMood }) {
-  const m = settings.moods !== false ? lineMood || guessMood(text) : null;
+  const m = settings.moods !== false ? lineMood || guessMood(text, settings.active.rare) : null;
   addMsg('bot', text);                  // always in the chat, so you can still find it later
   if (!chatOpen) bubble.show(text);
   if (settings.voiceEnabled) speak(text, [{ mood: m, text }]);
@@ -2243,10 +2256,8 @@ $('gearBtn').addEventListener('click', () => window.api.openSettings());
 
 // "Test voice" in Settings: she says it with the voice settings on screen there, without saving them.
 window.api.on('ui:testVoice', (v) => {
-  const saved = { n: settings.voiceName, p: settings.voicePitch, r: settings.voiceRate };
-  settings.voiceName = v.voiceName; settings.voicePitch = v.voicePitch; settings.voiceRate = v.voiceRate;
-  speak("Relativity Theory... it's so romantic. But it's just so tragic too");
-  settings.voiceName = saved.n; settings.voicePitch = saved.p; settings.voiceRate = saved.r;
+  const text = "Relativity Theory... it's so romantic. But it's just so tragic too";
+  speak(text, undefined, { voice: { name: v.voiceName, pitch: v.voicePitch, rate: v.voiceRate } });
 });
 
 window.api.on('settings:changed', (s) => {

@@ -15,3 +15,9 @@ const cases = [
   ['', 'neutral']
 ];
 for (const [text, mood] of cases) test(`${JSON.stringify(text)} → ${mood}`, () => assert.equal(guessMood(text), mood));
+
+test('a mood that is rare in her mode is never guessed', () => {
+  assert.equal(guessMood('Obviously.'), 'smug');
+  assert.equal(guessMood('Obviously.', ['smug']), 'neutral');
+  assert.equal(guessMood('Obviously.', ['sad']), 'smug');
+});

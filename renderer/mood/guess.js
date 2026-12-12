@@ -13,7 +13,8 @@ const RULES = [
   { mood: 'curious', weight: 1, patterns: [/\binteresting\b/i, /\bhow (does|do|did)\b/i, /\btell me more\b/i, /\bcurious\b/i] }
 ];
 
-export function guessMood(text) {
+// rare: moods she rarely shows in her mode; those are never guessed, only shown when she says so herself.
+export function guessMood(text, rare = []) {
   const s = String(text || '');
   const score = {};
   for (const r of RULES) {
@@ -23,5 +24,5 @@ export function guessMood(text) {
   for (const [mood, v] of Object.entries(score)) {
     if (v > top) { best = mood; top = v; tie = false; } else if (v === top) tie = true;
   }
-  return top >= 1 && !tie ? best : 'neutral';
+  return top >= 1 && !tie && !rare.includes(best) ? best : 'neutral';
 }
