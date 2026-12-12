@@ -141,6 +141,27 @@ hand that brushes her hair. Her relaxed standing pose is worked out from her own
 hang close to her sides whatever model you use. Use right-click > **Play gesture** to
 preview any of them, or switch them off with **Idle animations**.
 
+### Personalities
+
+She is always the same Makise, but you can switch how she acts. Five personalities are included:
+
+| Personality | How she acts |
+|---|---|
+| Kurisu | The default: dry, a little stern, teases, and denies caring |
+| Gentle | Warm and patient, says it plainly when she is glad or worried |
+| Sarcastic | Deadpan and mock exasperated, but the help is real |
+| Focus | Short answers, no small talk, rarely speaks up |
+| Study buddy | Has you try first, gives hints, checks that you got it |
+
+Switch with right-click > **Personality**, in Settings > **Personality**, or by asking: "focus mode", "switch to
+Gentle", "back to normal" (= Kurisu), typed or spoken. Looser requests ("be nicer to me today") work too, through
+the AI. A switch counts from her next reply and keeps the conversation going.
+
+In Settings > **Personality** you can change each one, reset it, or press **+ New** to make your own from a copy of the
+one shown. Each has its own text, how often she speaks up, how lively her gestures are, which moods she leans towards
+or rarely shows, and, if you want, its own voice. If speaking up is Off under Reactions, it is off in every personality.
+**Who she is**, at the top, is the part they all share. Her memory, tools and looks are shared as well.
+
 ### Moods
 
 Her face and body follow the mood of what she says: happy, smug, annoyed, flustered (with a blush),
@@ -150,8 +171,8 @@ mood's part of the reply is spoken on its own, so the change lands on the right 
 off, it changes as the words appear.
 
 It works with every AI service. The app asks the AI to start each reply with a hidden tag such as `[smug]`,
-and to put another one in front of a sentence where the mood changes. The tags are added after your own
-personality text in Settings, never shown or spoken, and only these names count: `[neutral]` `[happy]`
+and to put another one in front of a sentence where the mood changes. The tags are added after her
+personality text from Settings, never shown or spoken, and only these names count: `[neutral]` `[happy]`
 `[smug]` `[annoyed]` `[flustered]` `[surprised]` `[thinking]` `[sad]` `[curious]`. If a model leaves the
 tags out, the app guesses the mood from the words, and stays neutral when it is not sure.
 
@@ -255,7 +276,7 @@ Open `renderer/tuning.js`, change a number, save, and restart the app:
 | `HAND_PHYSICS` | Invisible hand colliders for the hair physics. Set to `false` if the hair jitters. |
 | `MAX_FPS` | Most frames per second she is drawn at (60). Keeps fast monitors from redrawing her 120-165 times a second; raise it if you want, lower it to save more power. |
 
-Other settings (personality prompt, framing, turning the model around) are in the Settings panel.
+Other settings (personalities, framing, turning the model around) are in the Settings panel.
 
 ## Project layout
 
@@ -270,6 +291,7 @@ Other settings (personality prompt, framing, turning the model around) are in th
       mood/            Moods: reading the mood tags, guessing a mood, speaking a reply mood by mood,
                        blending moods, her mood faces, the blush and the mood gestures
       reactions/       The speech bubble, and the hop or tilt when she is clicked or picked up
+    modes/             Her personalities: the included ones, how they are saved, the short commands, the prompt text
     mood/prompt.js     The mood-tag instruction added to the system prompt
     reactions/         Speaking up on her own: the rules and limits, her lines, the AI request, the busy check
     updater.js         Checks GitHub for new versions and installs them

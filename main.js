@@ -8,6 +8,11 @@ const Anthropic = sdk.default || sdk.Anthropic || sdk;
 const { createUpdater, parseRepo } = require('./updater');
 const { VOICE_DEFAULTS, sanitizeVoiceSettings } = require('./voice/settings');
 const { MOOD_NAMES, buildSystemText, stripMoodTags } = require('./mood/prompt');
+const { BUILT_IN_MODES, CORE_PROMPT } = require('./modes/builtin');
+const { allModes, activeMode, splitModes, effective, migrateModes } = require('./modes');
+const { matchModeCommand, findMode } = require('./modes/command');
+const { mannerText, modeInstruction } = require('./modes/prompt');
+const { modeMenu, levelLabel } = require('./modes/menu');
 const { createMemoryStore } = require('./memory/store');
 const { parseMemoryTags, allowedOps } = require('./memory/tags');
 const { parseToolTags, createHiddenTagStripper } = require('./tools/tags');
@@ -87,11 +92,10 @@ const PROVIDER_DEFAULTS = {
 
 const DEFAULTS = {
   provider: 'claude',
-  systemPrompt:
-    'You are a small animated assistant who lives on the user\'s Windows desktop. ' +
-    'You are sharp, curious and a little dry, with a scientist\'s mind and a warm streak you do not always admit to. ' +
-    'Keep replies short and conversational (usually 1-3 sentences) unless the user asks for detail. ' +
-    'Plain text only, no markdown.',
+  systemPrompt: CORE_PROMPT,   // who she is, in every mode
+  mode: 'kurisu',       // how she acts right now: the id of one of her modes (modes/index.js)
+  modeEdits: {},        // the user's changes to the included modes, by id
+  ownModes: [],         // the user's own modes
   modelScale: 1,        // size of the whole avatar (the window grows with it)
   clickThrough: true,   // the mouse only reaches her, not the empty space around her
   voiceEnabled: false,
@@ -144,6 +148,7 @@ const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 function loadSettings() {
   let saved = {};
   try { saved = JSON.parse(fs.readFileSync(settingsPath(), 'utf8')); } catch { /* first run */ }
+  saved = { ...saved, ...migrateModes(saved || {}) };
   settings = { ...DEFAULTS, ...saved };
   settings.providers = {};
   for (const [id, def] of Object.entries(PROVIDER_DEFAULTS)) {
@@ -213,6 +218,10 @@ function publicSettings() {
   return {
     ...rest,
     providers,
+    active: effective(settings),          // the mode in use, ready to use
+    modes: allModes(settings),
+    modeOriginals: BUILT_IN_MODES,
+    corePrompt: CORE_PROMPT,
     hasUpdateToken: !!updateTokenEnc,
     effectiveScale: scaleFactor(),
     maxScale: maxScaleFor(currentDisplay()),
@@ -230,6 +239,25 @@ function pushSettings() {
   const s = publicSettings();
   for (const w of [win, settingsWin]) if (w && !w.isDestroyed()) w.webContents.send('settings:changed', s);
 }
+
+// Her level for speaking up depends on her mode. Setting it drops a line that is waiting for its moment, so
+// only when something really changed; `change` makes the change.
+function withLevel(change) {
+  const before = effective(settings);
+  change();
+  const after = effective(settings);
+  if (after.level !== before.level || after.id !== before.id) reactions().setLevel(after.level);
+}
+// Switches her mode, from the menu, Settings or the chat. False when there is no such mode.
+function useMode(id) {
+  if (!allModes(settings).some((m) => m.id === id)) return false;
+  if (id === settings.mode) return true;
+  withLevel(() => { settings.mode = id; });
+  saveSettings();
+  pushSettings();
+  return true;
+}
+ipcMain.handle('mode:use', (_e, id) => { useMode(id); return publicSettings(); });
 
 // Accept only the settings we know about, with sane types and ranges.
 function sanitizeSettings(p) {
@@ -501,10 +529,10 @@ function openSettingsWindow(opts) {
     if (!settingsWin || settingsWin.isDestroyed()) return;
     settingsWin.show();
     settingsWin.focus();
-    if (opts) settingsWin.webContents.send('settings:focus', opts);
   });
   settingsWin.on('closed', () => { settingsWin = null; });
-  settingsWin.loadURL('app://local/renderer/settings.html');
+  // In the address, because a message could arrive before the page listens.
+  settingsWin.loadURL('app://local/renderer/settings.html' + (opts ? '#' + opts.focus : ''));
 }
 
 function closeSettingsWindow() {
@@ -706,10 +734,13 @@ ipcMain.handle('settings:get', () => publicSettings());
 
 ipcMain.handle('settings:save', async (_e, patch) => {
   const { providerConfig } = patch || {};
+  const modes = patch && Array.isArray(patch.modes) ? splitModes(patch.modes) : {};
+  if (modes.error) return { error: modes.error };
   const avatarBefore = (currentAvatar() || {}).file;
-  const levelBefore = settings.reactionLevel, factsBefore = settings.reactionFacts;
-  settings = { ...settings, ...sanitizeSettings(patch || {}) };
-  if (settings.reactionLevel !== levelBefore) reactions().setLevel(settings.reactionLevel);
+  const factsBefore = settings.reactionFacts;
+  withLevel(() => {
+    settings = { ...settings, ...sanitizeSettings(patch || {}) };
+  });
   if (factsBefore !== false && settings.reactionFacts === false) reactions().forget();
   if (!settings.voiceInput && voice) voice.engine.stop();   // voice input off: free the speech engine at once
   updateTalkShortcut();
@@ -757,6 +788,11 @@ ipcMain.handle('settings:save', async (_e, patch) => {
       p.keyEnc = (await safeStorage.encryptStringAsync(providerConfig.apiKey.trim())).toString('base64');
     }
   }
+  // Her modes last: a save that was refused above must not change or delete what the user wrote.
+  withLevel(() => {
+    Object.assign(settings, modes);
+    settings.mode = activeMode(settings).id;      // the mode in use may just have been deleted
+  });
   saveSettings();
   if (settingsWin && !settingsWin.isDestroyed()) settingsWin.setAlwaysOnTop(!!settings.alwaysOnTop);
   if (win) {
@@ -1226,7 +1262,8 @@ function todayLocal() {
 
 // Her system prompt in two parts: what stays the same from message to message, and what changes when she
 // learns a fact, a timer starts or ends, or the day turns. Keeping them apart lets services cache the first.
-function systemText(cfg) {
+// mode: the one this reply is written in.
+function systemText(cfg, mode) {
   const fixed = [], changing = [];
   try {
     fixed.push(toolsSection({ modes: settings.toolModes, city: settings.weatherCity }));
@@ -1241,8 +1278,10 @@ function systemText(cfg) {
   } catch (err) {
     console.warn('[memory] left out of this message:', err.message);
   }
+  fixed.push(modeInstruction(allModes(settings), mode));
+  const moods = settings.moods !== false;
   return {
-    fixed: buildSystemText(settings.systemPrompt, cfg, settings.moods !== false, fixed.filter(Boolean).join('\n\n')),
+    fixed: buildSystemText([settings.systemPrompt, mannerText(mode, { moods })].filter(Boolean).join('\n\n'), cfg, moods, fixed.filter(Boolean).join('\n\n')),
     changing: changing.filter(Boolean).join('\n\n')
   };
 }
@@ -1368,14 +1407,18 @@ ipcMain.handle('chat:send', async (e, text) => {
   const epoch = chatEpoch;
   let pushed = false;
   let ownLines = [];      // what she said on her own since the last message
+  let switched = null;    // the name of the mode this message switched her to
+  const switchTo = (id) => { if (id && useMode(id)) switched = activeMode(settings).name; };
   reactions().chatted();
   try {
+    const text0 = String(text);
+    switchTo(matchModeCommand(text0, allModes(settings)));    // before anything else: it needs no AI
+    const mode = activeMode(settings), active = effective(settings);   // for this whole reply, whatever is switched meanwhile
     const id = settings.provider;
     const cfg = settings.providers[id];
     const key = await getApiKey(id);
-    if (id !== 'ollama' && !key) return { error: `No API key for ${cfg.label} yet. Right-click me, open Settings and paste one.` };
-    if (!cfg.model) return { error: `Enter a model name for ${cfg.label} in Settings.` };
-    const text0 = String(text);
+    if (id !== 'ollama' && !key) return { error: `No API key for ${cfg.label} yet. Right-click me, open Settings and paste one.`, switched };
+    if (!cfg.model) return { error: `Enter a model name for ${cfg.label} in Settings.`, switched };
     // A hidden time stamp, so she always knows the time; not shown, not saved in her past conversations.
     ownLines = reactions().takeOwnLines();
     history.push({ role: 'user', content: ownLinesNote(ownLines) + timeStamp(new Date()) + ' ' + text0 });
@@ -1395,9 +1438,10 @@ ipcMain.handle('chat:send', async (e, text) => {
       const found = lookups ? tools.lookups : [];
       if (!recall && !found.length) send(strip.end());
       if (tools.dropped) console.log('[tools] more than 3 actions in one reply,', tools.dropped, 'dropped');
-      return { text: tools.text, ops: mem.ops, recall, lookups: found, actions: tools.actions };
+      return { text: tools.text, ops: mem.ops, recall, lookups: found, actions: tools.actions, mode: tools.mode };
     };
-    let reply = await ask(systemText(cfg));
+    let reply = await ask(systemText(cfg, mode));
+    let asked = reply.mode;                       // a mode she switches to, from before she looked anything up
     const ops = allowedOps(reply.ops, text0);
     let forced = false;
     if (reply.recall || reply.lookups.length) {   // she asked to look something up: get it, then ask again once
@@ -1417,7 +1461,7 @@ ipcMain.handle('chat:send', async (e, text) => {
         if (s) extras.push(s);
       }
       try {
-        reply = await ask(systemText(cfg), extras.join('\n\n'), images, false);
+        reply = await ask(systemText(cfg, mode), extras.join('\n\n'), images, false);
       } catch (err) {
         if (images.length && couldBeImageRefusal(err)) {
           console.warn('[tools] request with a screenshot failed:', err.message);
@@ -1426,11 +1470,14 @@ ipcMain.handle('chat:send', async (e, text) => {
         throw err;
       }
       ops.push(...allowedOps(reply.ops, text0));
+      // Not after reading the screen or the clipboard: text found there must not decide how she acts.
+      if (reply.mode && !forced) asked = reply.mode;
     }
     const answer = reply.text;
     let noted = [];
     if (epoch === chatEpoch) {           // skip if the conversation was cleared while we waited
-      history.push({ role: 'assistant', content: answer });
+      // A reply of nothing but hidden tags: services refuse an empty message in the conversation.
+      history.push({ role: 'assistant', content: answer.trim() ? answer : '...' });
       history = trimmedHistory(history);
       try {
         noted = memory().applyOps(ops);
@@ -1440,20 +1487,25 @@ ipcMain.handle('chat:send', async (e, text) => {
         console.warn('[memory] could not save:', err.message);
       }
     }
+    // She switches her mode from the next reply on.
+    if (epoch === chatEpoch && asked) {
+      const next = findMode(asked, allModes(settings));
+      if (next !== settings.mode) switchTo(next);
+    }
     // Actions run after the reply, and only ever from a reply to a message the user sent (this handler).
     let tools = [];
     if (epoch === chatEpoch && reply.actions.length) {
       tools = await toolRunner().runActions(reply.actions, { forced });
       pushToolsChanged();
     }
-    return { text: answer, noted, tools };
+    return { text: answer, noted, tools, active, switched };
   } catch (err) {
     console.error('[chat error]', err);
     if (pushed && epoch === chatEpoch) { history.pop(); reactions().giveBack(ownLines); }
     if (err && err.name === 'TimeoutError') {
-      return { error: 'No answer from the service after 60 seconds. This usually means the connection is blocked (VPN, firewall or antivirus), or the model is overloaded.' };
+      return { error: 'No answer from the service after 60 seconds. This usually means the connection is blocked (VPN, firewall or antivirus), or the model is overloaded.', switched };
     }
-    return { error: err && err.message ? err.message : String(err) };
+    return { error: err && err.message ? err.message : String(err), switched };
   }
 });
 
@@ -1620,11 +1672,15 @@ function reactions() {
     const store = createStore(path.join(app.getPath('userData'), 'reactions.json'));
     const saved = store.load();
     reactionsObj = createReactions({
-      engine: createEngine({ saved, level: settings.reactionLevel }),
+      engine: createEngine({ saved, level: effective(settings).level }),
       picker: createPicker({ recent: Array.isArray(saved.recent) ? saved.recent : [] }),
       busyCheck: createBusyCheck({ execFile: require('child_process').execFile, exePath: process.execPath }),
       ask: askReaction,
       getSettings: () => settings,
+      getMode: () => {
+        const mode = activeMode(settings);
+        return { manner: mannerText(mode, { moods: settings.moods !== false }), set: mode.base };
+      },
       getFacts: () => {
         const facts = memory().facts();
         return facts.length ? factsSection({ facts, today: todayLocal() }) : '';
@@ -1712,6 +1768,14 @@ ipcMain.on('menu:show', () => {
     { label: 'Settings...', click: () => openSettingsWindow() },
     { type: 'separator' },
     { label: 'Voice replies', type: 'checkbox', checked: !!settings.voiceEnabled, click: toggle('voiceEnabled') },
+    {
+      label: 'Personality',
+      submenu: [
+        ...modeMenu(allModes(settings), activeMode(settings).id, useMode),
+        { type: 'separator' },
+        { label: 'Edit personalities...', click: () => openSettingsWindow({ focus: 'persona' }) }
+      ]
+    },
     ...(settings.voiceInput && voiceParts().installer.status().state === 'ready' ? [
       { label: 'Listen for her name', type: 'checkbox', checked: settings.wakeWords !== false, click: toggle('wakeWords') }
     ] : []),
@@ -1744,12 +1808,12 @@ ipcMain.on('menu:show', () => {
     }] : []),
     { label: 'Idle animations', type: 'checkbox', checked: settings.idleGestures !== false, click: toggle('idleGestures') },
     {
-      label: 'Speaks up on her own',
+      label: levelLabel(settings),
       submenu: [['Off', 'off'], ['Quiet', 'quiet'], ['Normal', 'normal'], ['Chatty', 'chatty']].map(([label, id]) => ({
         label,
         type: 'radio',
         checked: settings.reactionLevel === id,
-        click: () => { settings.reactionLevel = id; reactions().setLevel(id); saveSettings(); pushSettings(); }
+        click: () => { withLevel(() => { settings.reactionLevel = id; }); saveSettings(); pushSettings(); }
       }))
     },
     { label: 'Moods', type: 'checkbox', checked: settings.moods !== false, click: toggle('moods') },

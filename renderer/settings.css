@@ -297,6 +297,21 @@ button:disabled { opacity: 0.55; cursor: default; }
 button.danger { padding: 8px 14px; border-radius: var(--r-ctl); border: 1px solid #c4473a; background: transparent; color: #c4473a; font: inherit; font-weight: 600; cursor: pointer; }
 button.danger:hover { background: #c4473a; color: #fff; }
 
+/* Personality page */
+.tile.mode { justify-content: space-between; min-height: 42px; }
+.tile.mode b { min-width: 0; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile.mode small { flex: none; color: var(--ok); font-size: 11.5px; }
+.tile.new { border-style: dashed; color: var(--muted); font: inherit; font-weight: 600; font-size: 13px; }
+.tile.new:hover { color: var(--text); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips label { position: relative; cursor: pointer; }
+.chips input { position: absolute; opacity: 0; pointer-events: none; }
+.chips span { display: block; padding: 4px 11px; border-radius: 20px; border: 1px solid var(--line-2); color: var(--muted); font-size: 12.5px; transition: border-color 0.15s, color 0.15s, background 0.15s; }
+.chips label:hover span { border-color: var(--muted); color: var(--text); }
+.chips input:checked + span { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.chips input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 1px; }
+#p-voice { gap: 14px; }
+
 /* Tools page */
 .hint { display: block; color: var(--muted); font-size: 12px; }
 .hint[hidden] { display: none; }

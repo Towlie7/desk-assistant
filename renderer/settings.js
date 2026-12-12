@@ -1,6 +1,7 @@
 // Settings window: opens beside her (see openSettingsWindow in main.js). Everything is saved at once with Save.
 (async () => {
   const $ = (id) => document.getElementById(id);
+  const { createEditor } = await import('./modes-editor.js');
   let settings = await window.api.getSettings();
   const applyTheme = (t) => { document.documentElement.dataset.theme = t || 'amadeus'; };
   applyTheme(settings.theme);
@@ -90,19 +91,139 @@
   }
 
   // ---------------------------------------------------------------- personality
+  // Who she is, and her modes. Edits wait for Save like everything else; only "Use this one" works at once.
   function countPrompt() {
     const n = $('s-prompt').value.length;
     $('s-promptcount').textContent = n.toLocaleString() + ' characters';
   }
   $('s-prompt').addEventListener('input', countPrompt);
+  $('p-corereset').addEventListener('click', () => { $('s-prompt').value = settings.corePrompt; countPrompt(); markDirty(); });
+
+  const MOODS = ['happy', 'smug', 'annoyed', 'flustered', 'surprised', 'thinking', 'sad', 'curious'];
+  let editor = createEditor(settings.modes, settings.modeOriginals);
+  editor.select(settings.active.id);
+  function loadModes() {
+    const shown = editor.current.id;
+    editor = createEditor(settings.modes, settings.modeOriginals);
+    editor.select(settings.active.id);
+    editor.select(shown);             // stay on the one being looked at, if it still exists
+    showModes();
+  }
+  function showModes() {
+    const box = $('p-modes');
+    box.textContent = '';
+    for (const m of editor.list) {
+      const tile = document.createElement('label');
+      tile.className = 'tile mode';
+      const radio = document.createElement('input');
+      radio.type = 'radio'; radio.name = 'p-mode'; radio.value = m.id; radio.checked = m.id === editor.current.id;
+      radio.addEventListener('change', () => { editor.select(m.id); showMode(); });
+      const name = document.createElement('b');
+      name.textContent = m.name;
+      tile.append(radio, name);
+      if (m.id === settings.active.id) { const used = document.createElement('small'); used.textContent = 'In use'; tile.append(used); }
+      box.append(tile);
+    }
+    const add = document.createElement('button');
+    add.type = 'button'; add.className = 'tile new'; add.textContent = '+ New';
+    add.title = 'Starts as a copy of the personality shown below';
+    add.addEventListener('click', () => { editor.duplicate(); markDirty(); showModes(); $('p-name').focus(); $('p-name').select(); });
+    box.append(add);
+    showMode();
+  }
+  function showMode() {
+    const m = editor.current, own = editor.isOwn(), used = m.id === settings.active.id;
+    $('p-name').value = m.name;
+    $('p-manner').value = m.manner;
+    $('p-count').textContent = m.manner.length.toLocaleString() + ' / 2,000';
+    $('p-speaks').value = m.speaksUp;
+    $('p-gestures').value = m.gestures;
+    showMoods();
+    $('p-use').disabled = used || !editor.isSaved(m.id);
+    $('p-usehint').textContent = used ? 'She acts like this now.' : editor.isSaved(m.id) ? 'Switches right away.' : 'Save first to use it.';
+    $('p-reset').hidden = own;
+    $('p-delete').hidden = !own;
+    showModeVoice();
+  }
+  function showMoods() {
+    for (const which of ['leans', 'rare']) {
+      for (const box of $('p-' + which).querySelectorAll('input')) box.checked = editor.current[which].includes(box.value);
+    }
+  }
+  function showModeVoice() {
+    const v = editor.current.voice;
+    $('p-voiceon').checked = !!v;
+    $('p-voice').hidden = !v;
+    if (!v) return;
+    $('p-voicename').value = v.name;
+    if ($('p-voicename').selectedIndex < 0) $('p-voicename').value = '';   // its files are gone: she uses the usual voice
+    $('p-pitch').value = v.pitch;
+    $('p-rate').value = v.rate;
+    for (const id of ['p-pitch', 'p-rate']) paintSlider(id);
+    showPitch();
+  }
+  for (const which of ['leans', 'rare']) {
+    for (const mood of MOODS) {
+      const label = document.createElement('label'), box = document.createElement('input'), span = document.createElement('span');
+      box.type = 'checkbox'; box.value = mood;
+      box.addEventListener('change', () => { editor.toggle(which, mood, box.checked); showMoods(); });
+      span.textContent = mood[0].toUpperCase() + mood.slice(1);
+      label.append(box, span);
+      $('p-' + which).append(label);
+    }
+  }
+  $('p-name').addEventListener('input', () => {
+    editor.change({ name: $('p-name').value });
+    $('p-modes').querySelector('input:checked').parentNode.querySelector('b').textContent = $('p-name').value;
+  });
+  $('p-manner').addEventListener('input', () => {
+    editor.change({ manner: $('p-manner').value });
+    $('p-count').textContent = $('p-manner').value.length.toLocaleString() + ' / 2,000';
+  });
+  $('p-speaks').addEventListener('change', () => editor.change({ speaksUp: $('p-speaks').value }));
+  $('p-gestures').addEventListener('change', () => editor.change({ gestures: $('p-gestures').value }));
+  $('p-voiceon').addEventListener('change', () => {
+    editor.change({ voice: $('p-voiceon').checked ? { name: $('s-voicename').value, pitch: Number($('s-pitch').value), rate: Number($('s-rate').value) } : null });
+    showModeVoice();
+  });
+  const changeVoice = (patch) => editor.change({ voice: { ...editor.current.voice, ...patch } });
+  $('p-voicename').addEventListener('change', () => { changeVoice({ name: $('p-voicename').value }); showPitch(); });
+  $('p-pitch').addEventListener('input', () => changeVoice({ pitch: Number($('p-pitch').value) }));
+  $('p-rate').addEventListener('input', () => changeVoice({ rate: Number($('p-rate').value) }));
+  $('p-testvoice').addEventListener('click', () => {
+    const v = editor.current.voice;
+    window.api.testVoice({ voiceName: v.name, voicePitch: v.pitch, voiceRate: v.rate });
+  });
+  $('p-reset').addEventListener('click', () => { editor.reset(); markDirty(); showModes(); });
+  $('p-delete').addEventListener('click', () => {
+    if (!confirm(`Delete "${editor.current.name}"? It is gone once you press Save.`)) return;
+    editor.remove(); markDirty(); showModes();
+  });
+  $('p-use').addEventListener('click', async () => {
+    const s = await window.api.useMode(editor.current.id);
+    settings.active = s.active;
+    showModes();
+  });
 
   // ---------------------------------------------------------------- voice
   let sstatus = await window.api.speechStatus();   // her natural voice: what is installed
+  // The usual voice as chosen, also while it is not in the list yet: Windows may list its voices late.
+  let usualVoice = settings.voiceName || '';
+  function showUsualVoice(name = usualVoice) {
+    usualVoice = name;
+    $('s-voicename').value = name;
+    if ($('s-voicename').selectedIndex < 0) $('s-voicename').value = '';
+    showPitch();
+  }
   function fillVoices() {
-    const sel = $('s-voicename');
+    fillVoiceList($('s-voicename'));
+    fillVoiceList($('p-voicename'));
+    showUsualVoice();
+    showModeVoice();
+  }
+  function fillVoiceList(sel) {
     const voices = 'speechSynthesis' in window ? speechSynthesis.getVoices() : [];
     const isEn = (v) => /^en[-_]/i.test(v.lang);
-    const keep = sel.options.length ? sel.value : (settings.voiceName || '');
     sel.innerHTML = '';
     const auto = document.createElement('option');
     auto.value = '';
@@ -126,16 +247,15 @@
       o.textContent = v.name + ' (' + v.lang + ')';
       list.appendChild(o);
     });
-    sel.value = keep;
-    if (sel.selectedIndex < 0) sel.value = '';   // a voice that is gone (its files were removed)
-    showPitch();
   }
   function showPitch() {
-    const natural = $('s-voicename').value.startsWith('kokoro:');
-    $('s-pitch').disabled = natural;
-    $('s-pitchhint').hidden = !natural;
+    for (const p of ['s', 'p']) {          // the usual voice, and the one of the mode being edited
+      const natural = $(p + '-voicename').value.startsWith('kokoro:');
+      $(p + '-pitch').disabled = natural;
+      $(p + '-pitchhint').hidden = !natural;
+    }
   }
-  $('s-voicename').addEventListener('change', showPitch);
+  $('s-voicename').addEventListener('change', () => showUsualVoice($('s-voicename').value));
   if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = fillVoices;
 
   $('s-testvoice').addEventListener('click', () => {
@@ -146,6 +266,8 @@
   const SLIDERS = {
     's-pitch': ['o-pitch', (v) => v.toFixed(2) + 'x'],
     's-rate': ['o-rate', (v) => v.toFixed(2) + 'x'],
+    'p-pitch': ['po-pitch', (v) => v.toFixed(2) + 'x'],
+    'p-rate': ['po-rate', (v) => v.toFixed(2) + 'x'],
     's-scale': ['o-scale', (v) => Math.round(v * 100) + '%']
   };
   function paintSlider(id) {
@@ -297,8 +419,7 @@
     showSpeech(await window.api.speechStatus());
     if (res && res.error) { $('sp-status').textContent = res.error === 'cancelled' ? 'Cancelled. Nothing was installed.' : res.error; return; }
     settings = await window.api.getSettings();
-    $('s-voicename').value = settings.voiceName || '';
-    showPitch();
+    showUsualVoice(settings.voiceName || '');
   }
   $('sp-install').addEventListener('click', async () => {
     $('sp-status').dataset.step = 'Starting…';
@@ -420,11 +541,10 @@
     showProvider(settings.provider);
     $('s-prompt').value = settings.systemPrompt;
     countPrompt();
+    loadModes();
     $('s-voice').checked = !!settings.voiceEnabled;
     fillVoices();
-    $('s-voicename').value = settings.voiceName || '';
-    if ($('s-voicename').selectedIndex < 0) $('s-voicename').value = '';
-    showPitch();
+    showUsualVoice(settings.voiceName || '');
     if (!document.querySelector('input[name=sp-engine]:checked')) pickSpeech(sstatus.state === 'ready' ? sstatus.engine : (webgpu ? 'gpu' : 'cpu'));
     showSpeech(sstatus);
     $('s-pitch').value = settings.voicePitch || 1.1;
@@ -479,7 +599,7 @@
   }
   // Typing in the token box during an update check is not a change to the rest, but it is still unsaved.
   // Facts and past conversations (.mem-live) are saved as they change, so they are not unsaved settings.
-  const isSetting = (t) => t.matches('input, textarea, select') && t.name !== 'vi-engine' && t.name !== 'sp-engine' && !t.closest('.mem-live');
+  const isSetting = (t) => t.matches('input, textarea, select') && t.name !== 'vi-engine' && t.name !== 'sp-engine' && t.name !== 'p-mode' && !t.closest('.mem-live');
   $('pages').addEventListener('input', (e) => { if (isSetting(e.target)) markDirty(); });
   $('pages').addEventListener('change', (e) => { if (isSetting(e.target)) markDirty(); });   // the engines are choices for Install, not settings
 
@@ -669,8 +789,9 @@
           region: $('s-region').value
         },
         systemPrompt: $('s-prompt').value,
+        modes: editor.list,          // not the one in use: that is switched by itself, so Save cannot undo it
         voiceEnabled: $('s-voice').checked,
-        voiceName: $('s-voicename').value,
+        voiceName: usualVoice,
         voicePitch: Number($('s-pitch').value) || 1.1,
         voiceRate: Number($('s-rate').value) || 1.05,
         voiceInput: $('vi-on').checked && vstatus.state === 'ready',
@@ -700,6 +821,7 @@
       });
       if (res.error) { setStatus(res.error, 'err'); return false; }
       settings = res;
+      loadModes();
       buildTiles();
       showProvider(editingProvider);
       showTokenState();
@@ -734,22 +856,25 @@
   // Changed elsewhere (her right-click menu, her size on another monitor): refresh what is not being edited.
   window.api.on('settings:changed', (s) => {
     settings = s;
-    if (dirty) { updateScaleHint(); return; }
+    if (dirty) { updateScaleHint(); showModes(); return; }
     fill();
   });
 
-  // opts.focus 'token': her updater asks for a new token there.
-  window.api.on('settings:focus', (opts) => {
-    if (opts && opts.focus === 'token') {
+  // 'persona': from her menu. 'token': her updater asks for a new token there.
+  function focusOn(what) {
+    if (what === 'persona') showPage('persona');
+    if (what === 'token') {
       showPage('updates');
       const box = $('s-token');
       box.focus();
       $('s-tokenhint').textContent = 'Paste a new token here, then press Check now.';
     }
-  });
+  }
+  window.api.on('settings:focus', (opts) => focusOn(opts && opts.focus));   // the window was already open
 
   fill();
   let start = 'ai';
   try { start = localStorage.getItem('settingsPage') || 'ai'; } catch { /* first time */ }
   showPage(start);
+  focusOn(location.hash.slice(1));
 })();

@@ -83,3 +83,34 @@ test("what may be shown to the AI leaves out the user's own lines, also after a 
   assert.deepEqual(q.shareable, ['From the AI.']);
   assert.notEqual(q.pick('drag', own).text, 'Mine.');
 });
+
+const { LINE_SETS } = require('../reactions/lines.js');
+const { allModes } = require('../modes/index.js');
+const MODES = allModes({});
+
+test('every included mode has its own lines for every moment', () => {
+  assert.deepEqual(Object.keys(LINE_SETS).sort(), MODES.map((m) => m.id).sort());
+  assert.equal(LINE_SETS.kurisu, BUILT_IN);
+  const texts = [];
+  for (const [id, set] of Object.entries(LINE_SETS)) {
+    assert.deepEqual(Object.keys(set).sort(), [...POOLS].sort(), id);
+    for (const p of POOLS) assert.ok(set[p].length >= 3, `${id} ${p}`);
+    for (const l of Object.values(set).flat()) {
+      assert.ok(MOOD_NAMES.includes(l.mood), l.text);
+      assert.ok(l.text.length <= 120, l.text);
+      assert.ok(!MODES.find((m) => m.id === id).rare.includes(l.mood), `${id} is rarely ${l.mood}: ${l.text}`);
+      if (id !== 'kurisu') assert.ok(!/christina/i.test(l.text), l.text);
+      if (/two hours/i.test(l.text)) assert.equal(l.upTo, 3 * 3600000, l.text);
+      texts.push(l.text);
+    }
+  }
+  assert.equal(new Set(texts).size, texts.length);
+});
+
+test('the picker takes the lines of the mode, and own lines join every mode', () => {
+  const texts = (set, own = none) => { const p = createPicker(); return Array.from({ length: 40 }, () => p.pick('drag', own, { set }).text); };
+  const gentle = LINE_SETS.gentle.drag.map((l) => l.text), kurisu = BUILT_IN.drag.map((l) => l.text);
+  assert.ok(texts('gentle').every((t) => gentle.includes(t)));
+  assert.ok(texts('nope').every((t) => kurisu.includes(t)));
+  assert.ok(texts('focus', parseOwnLines('drag: Mine.')).includes('Mine.'));
+});

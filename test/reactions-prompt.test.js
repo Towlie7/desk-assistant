@@ -65,3 +65,11 @@ test('leftovers that nobody should hear make it unusable', () => {
     '1. One idea.\n2. Second idea.\n3. Third.', '- One.\n- Two.', '* One.\n* Two.']) assert.equal(cleanLine(bad), null, bad);
   assert.equal(cleanLine('3.14 is close enough.').text, '3.14 is close enough.');
 });
+
+test('her manner comes from her mode, after who she is', () => {
+  const fixed = build({ manner: 'MANNER' }).system.fixed;
+  assert.ok(fixed.indexOf('You are Kurisu.') < fixed.indexOf('MANNER'));
+  assert.ok(fixed.indexOf('MANNER') < fixed.indexOf('25 words'));
+  assert.ok(!/Christina|stern|tease/i.test(textOf(build())));
+  assert.ok(textOf(build()).includes('never quotes from a show'));
+});

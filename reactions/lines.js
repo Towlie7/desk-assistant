@@ -97,6 +97,15 @@ const BUILT_IN = {
   ]
 };
 
+// One set per included mode (modes/builtin.js); a mode of the user's own uses the set of the mode it was made from.
+const LINE_SETS = {
+  kurisu: BUILT_IN,
+  gentle: require('./lines-gentle'),
+  sarcastic: require('./lines-sarcastic'),
+  focus: require('./lines-focus'),
+  study: require('./lines-study')
+};
+
 const OWN_PREFIX = /^\s*(back|work|morning|midday|night|click|drag)\s*:\s*(.*)$/i;
 const MAX_OWN = 200;      // characters in one of the user's own lines
 const REMEMBER = 15;      // lines she will not repeat
@@ -129,9 +138,9 @@ function createPicker({ random = Math.random, recent = [] } = {}) {
     forgetAI() { said = said.filter((r) => !r.ai); },   // those may mention what she was told to forget
     get recent() { return said.slice(); },
     get shareable() { return said.filter((r) => !r.own).map((r) => r.text); },   // may be shown to the AI
-    pick(pool, own, { workMs = 0 } = {}) {
+    pick(pool, own, { workMs = 0, set = 'kurisu' } = {}) {
       const lines = [
-        ...BUILT_IN[pool].filter((l) => !(workMs > l.upTo)).map(({ mood, text }) => ({ mood, text, own: false })),
+        ...(LINE_SETS[set] || BUILT_IN)[pool].filter((l) => !(workMs > l.upTo)).map(({ mood, text }) => ({ mood, text, own: false })),
         ...((own && own[pool]) || []).map((text) => ({ text, mood: null, own: true }))
       ];
       const fresh = lines.filter((l) => saidAt(l.text) < 0);
@@ -144,4 +153,4 @@ function createPicker({ random = Math.random, recent = [] } = {}) {
   };
 }
 
-module.exports = { BUILT_IN, parseOwnLines, poolFor, createPicker };
+module.exports = { BUILT_IN, LINE_SETS, parseOwnLines, poolFor, createPicker };

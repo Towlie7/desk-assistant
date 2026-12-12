@@ -12,9 +12,11 @@ const SAVE_EVERY = 60000;
 const KEEP_LINES = 3;              // of her own lines, for your next message
 
 function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts, getInput, show, save,
+  getMode = () => ({ manner: '', set: 'kurisu' }),   // her manner for the AI, and whose built-in lines she uses
   now = Date.now, random = Math.random, log = console.log, aiTimeout = 15000 }) {
   let running = false, blocked = false, lastChatAt = 0, talks = 0;   // talks: bumps when you talk to her or change the level
   let aiRestUntil = 0, canCheck = null, savedAt = -Infinity, nextId = 1;
+  let switches = 0;                // bumps when her level or mode changes: a line written before that is not hers any more
   let forgets = 0;                 // bumps when she has to forget something
   let ready = null;                // { event, line }: a line that is waiting for its moment
   let said = [];                   // her own lines since your last message: { at, text }
@@ -29,7 +31,7 @@ function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts
   async function askAI(event) {
     const s = getSettings();
     const request = reactionRequest({
-      event, persona: s.systemPrompt, moods: s.moods !== false, now: new Date(now()),
+      event, persona: s.systemPrompt, manner: getMode().manner, moods: s.moods !== false, now: new Date(now()),
       facts: s.reactionFacts !== false ? getFacts() : '', recent: picker.shareable
     });
     const before = forgets;
@@ -55,7 +57,7 @@ function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts
         log('[reactions] built-in line instead of the AI:', note);
       }
     }
-    return { line: picker.pick(poolFor(event), parseOwnLines(s.reactionLines), event), from: 'builtin', note, asked: useAI };
+    return { line: picker.pick(poolFor(event), parseOwnLines(s.reactionLines), { workMs: event.workMs, set: getMode().set }), from: 'builtin', note, asked: useAI };
   }
 
   async function isBusy() {
@@ -70,7 +72,9 @@ function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts
     if (await isBusy()) { engine.postpone(); return; }
     if (interrupted()) { engine.postpone(); return; }
     if (!ready || ready.event !== event) {
+      const mode = switches;
       const found = await findLine(event);
+      if (switches !== mode) { engine.postpone(); return; }
       ready = { event, line: found.line };
       if (interrupted()) { engine.postpone(); return; }
       if (found.asked && (await isBusy() || interrupted())) { engine.postpone(); return; }   // that took a moment: look again
@@ -95,7 +99,7 @@ function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts
     touch(kind, opening) {
       const r = engine.touch(kind, { opening: opening === true });
       if (!r.line) return { react: r.react, poked: false, line: null };
-      const line = picker.pick(r.line, parseOwnLines(getSettings().reactionLines));
+      const line = picker.pick(r.line, parseOwnLines(getSettings().reactionLines), { set: getMode().set });
       remember(line);
       return { react: r.react, poked: r.line === 'poked', line: { text: line.text, mood: line.mood } };
     },
@@ -110,7 +114,7 @@ function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts
         return { from, note };
       } finally { running = false; }
     },
-    setLevel(name) { talks++; ready = null; engine.setLevel(name); },
+    setLevel(name) { talks++; switches++; ready = null; engine.setLevel(name); },
     setPageBlocked(b) { blocked = !!b; },
     chatted() { lastChatAt = now(); talks++; },
     takeOwnLines() { const lines = said; said = []; return lines; },
