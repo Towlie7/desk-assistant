@@ -55,12 +55,18 @@ function reactionRequest({ event, persona, moods, facts = '', now = new Date(), 
 const TAG = new RegExp(`\\[\\s*(${[...MOOD_NAMES, ...Object.keys(MOOD_ALIASES)].join('|')})\\s*\\]`, 'i');
 const QUOTED = /^(?:"([^"]*)"|“([^”]*)”)$/;
 
+// What some models put around the line: their thinking, and "Here is a remark:" on a line of its own.
+const unwrap = (s) => s.replace(/^[\s\S]*<\/think(?:ing)?>/i, '').trim().replace(/^[^\n]*:[ \t]*\n+(?=\S)/, '');
+// Signs of something other than one spoken line: half a tag, a stage direction, code, a list.
+const UNFIT = /[[\]]|```|<\/?think|^\s*(?:[-*•]|\d+[.)])\s/im;
+
 // { text, mood } or null when there is nothing fit to show. Tool and memory tags are only ever removed.
 function cleanLine(raw) {
-  const s = String(raw == null ? '' : raw);
+  const s = unwrap(String(raw == null ? '' : raw));
   const m = TAG.exec(s);
   const word = m && m[1].toLowerCase();
   let text = stripMoodTags(parseToolTags(parseMemoryTags(s).text).text);
+  if (UNFIT.test(text)) return null;
   text = text.replace(/\*\*|__/g, '').replace(/\s+/g, ' ').trim();
   const q = QUOTED.exec(text);
   if (q) text = (q[1] || q[2] || '').trim();

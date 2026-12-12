@@ -157,3 +157,34 @@ test('when she last saw you is saved now and then, even if nothing is said', asy
   c.t += 30000; await c.r.tick(); assert.equal(c.saved.length, n);
   c.t += 31000; await c.r.tick(); assert.equal(c.saved.length, n + 1);
 });
+
+test('a game that opens while the AI is failing is noticed too', async () => {
+  for (const ai of [() => { throw new Error('offline'); }, () => new Promise(() => {}), () => '[smug]']) {
+    const c = rig({ ai, busy: (n) => ({ known: true, busy: n > 1 }) });
+    await c.r.tick();
+    assert.deepEqual([c.busyCalls, c.shown.length, count(c)], [2, 0, 0]);
+  }
+});
+
+test('what she must forget also goes from the lines she keeps', async () => {
+  const c = rig({ ai: () => '[happy] How is Miso the cat?' });
+  await c.r.tick();
+  assert.equal(c.shown[0].text, 'How is Miso the cat?');
+  c.r.forget();
+  assert.ok(!JSON.stringify(c.saved.at(-1)).includes('Miso'));
+  assert.deepEqual(c.r.takeOwnLines(), []);
+  await c.r.sayNow();
+  assert.ok(!c.asked.at(-1).user.includes('Miso'));
+});
+
+test('a line that was waiting, or still being written, when she had to forget is not used', async () => {
+  const waiting = rig({ ai: () => 'How is Miso the cat?', showOk: false });
+  await waiting.r.tick(); waiting.r.forget();
+  waiting.ai = () => 'Something else.'; waiting.showOk = true; waiting.t += MIN;
+  await waiting.r.tick();
+  assert.equal(waiting.shown.at(-1).text, 'Something else.');
+  const writing = rig({ ai: (c) => { c.r.forget(); return 'How is Miso the cat?'; } });
+  await writing.r.tick();
+  assert.ok(builtIn.has(writing.shown[0].text));
+  assert.ok(!JSON.stringify(writing.saved.at(-1)).includes('Miso'));
+});

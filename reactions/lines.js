@@ -120,10 +120,13 @@ const poolFor = (event) => (event.kind === 'back' && event.long ? 'long' : event
 function createPicker({ random = Math.random, recent = [] } = {}) {
   let said = recent.map((r) => (typeof r === 'string' ? { text: r, own: false } : r))
     .filter((r) => r && typeof r.text === 'string').slice(-REMEMBER);
-  const note = (text, own = false) => { said = said.filter((r) => r.text !== text).concat({ text, own }).slice(-REMEMBER); };
+  const note = (text, { own = false, ai = false } = {}) => {
+    said = said.filter((r) => r.text !== text).concat({ text, own, ai }).slice(-REMEMBER);
+  };
   const saidAt = (text) => said.findIndex((r) => r.text === text);
   return {
-    note,                                          // a line from the AI is not to be repeated either
+    noteAI: (text) => note(text, { ai: true }),    // a line from the AI is not to be repeated either
+    forgetAI() { said = said.filter((r) => !r.ai); },   // those may mention what she was told to forget
     get recent() { return said.slice(); },
     get shareable() { return said.filter((r) => !r.own).map((r) => r.text); },   // may be shown to the AI
     pick(pool, own, { workMs = 0 } = {}) {
@@ -135,7 +138,7 @@ function createPicker({ random = Math.random, recent = [] } = {}) {
       // All said lately (a small pool): the one said longest ago.
       const line = fresh.length ? fresh[Math.min(fresh.length - 1, Math.floor(random() * fresh.length))]
         : lines.reduce((a, b) => (saidAt(b.text) < saidAt(a.text) ? b : a));
-      note(line.text, line.own);
+      note(line.text, { own: line.own });
       return line;
     }
   };

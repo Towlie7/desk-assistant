@@ -15,6 +15,7 @@ function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts
   now = Date.now, random = Math.random, log = console.log, aiTimeout = 15000 }) {
   let running = false, blocked = false, lastChatAt = 0, talks = 0;   // talks: bumps when you talk to her or change the level
   let aiRestUntil = 0, canCheck = null, savedAt = -Infinity, nextId = 1;
+  let forgets = 0;                 // bumps when she has to forget something
   let ready = null;                // { event, line }: a line that is waiting for its moment
   let said = [];                   // her own lines since your last message: { at, text }
 
@@ -31,12 +32,14 @@ function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts
       event, persona: s.systemPrompt, moods: s.moods !== false, now: new Date(now()),
       facts: s.reactionFacts !== false ? getFacts() : '', recent: picker.shareable
     });
+    const before = forgets;
     let timer;
     const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('No answer in time.')), aiTimeout); });
     try {
       const line = cleanLine(await Promise.race([ask(request), late]));
       if (!line) throw new Error('The answer was not a usable line.');
-      picker.note(line.text);
+      if (forgets !== before) throw new Error('She was told to forget something meanwhile.');
+      picker.noteAI(line.text);
       return { ...line, own: false };
     } finally { clearTimeout(timer); }
   }
@@ -46,13 +49,13 @@ function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts
     let note = '';
     const useAI = s.reactionSource !== 'builtin' && (insist || (now() >= aiRestUntil && random() >= BUILT_IN_SHARE));
     if (useAI) {
-      try { return { line: await askAI(event), from: 'ai', note }; } catch (err) {
+      try { return { line: await askAI(event), from: 'ai', note, asked: true }; } catch (err) {
         if (err.status === 429) aiRestUntil = now() + LIMIT_REST;
         note = err.message;
         log('[reactions] built-in line instead of the AI:', note);
       }
     }
-    return { line: picker.pick(poolFor(event), parseOwnLines(s.reactionLines), event), from: 'builtin', note };
+    return { line: picker.pick(poolFor(event), parseOwnLines(s.reactionLines), event), from: 'builtin', note, asked: useAI };
   }
 
   async function isBusy() {
@@ -70,7 +73,7 @@ function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts
       const found = await findLine(event);
       ready = { event, line: found.line };
       if (interrupted()) { engine.postpone(); return; }
-      if (found.from === 'ai' && (await isBusy() || interrupted())) { engine.postpone(); return; }   // that took a moment: look again
+      if (found.asked && (await isBusy() || interrupted())) { engine.postpone(); return; }   // that took a moment: look again
     }
     const { line } = ready;
     if (!await show({ id: nextId++, text: line.text, mood: line.mood })) { engine.postpone(); return; }
@@ -113,6 +116,8 @@ function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts
     takeOwnLines() { const lines = said; said = []; return lines; },
     giveBack(lines) { said = lines.concat(said).slice(-KEEP_LINES); },
     clearOwnLines() { said = []; },
+    // Her memory was cut back: no line that may mention the old facts is kept, shown or sent along.
+    forget() { forgets++; ready = null; said = []; picker.forgetAI(); store(); },
     status: () => ({ canCheck }),
     store
   };

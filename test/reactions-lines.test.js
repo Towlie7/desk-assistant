@@ -77,7 +77,7 @@ test("what may be shown to the AI leaves out the user's own lines, also after a 
   const own = parseOwnLines('drag: Mine.');
   const p = createPicker({ random: () => 0.999 });
   assert.equal(p.pick('drag', own).text, 'Mine.');
-  p.note('From the AI.');
+  p.noteAI('From the AI.');
   assert.deepEqual(p.shareable, ['From the AI.']);
   const q = createPicker({ recent: JSON.parse(JSON.stringify(p.recent)) });
   assert.deepEqual(q.shareable, ['From the AI.']);

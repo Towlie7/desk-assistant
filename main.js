@@ -676,7 +676,7 @@ ipcMain.handle('memory:saveFact', (_e, f) => {
   if (!text) return { error: 'A fact cannot be empty.' };
   return memory().saveFact({ id: f && typeof f.id === 'string' ? f.id : undefined, text });
 });
-ipcMain.handle('memory:deleteFact', (_e, id) => { memory().deleteFact(String(id)); return true; });
+ipcMain.handle('memory:deleteFact', (_e, id) => { memory().deleteFact(String(id)); reactions().forget(); return true; });
 ipcMain.handle('memory:session', (_e, file) => memory().readSession(String(file)));
 ipcMain.handle('memory:deleteSession', (_e, file) => {
   try { memory().deleteSession(String(file)); return true; } catch { return false; }
@@ -690,6 +690,7 @@ ipcMain.handle('memory:clear', async (e) => {
   });
   if (r.response !== 1) return false;
   memory().clearAll();
+  reactions().forget();
   // The current chat goes too: it still holds what was just forgotten, and clearing it stops a reply
   // that is still on its way from saving anything (chat:send checks chatEpoch before it saves).
   clearHistory();
@@ -706,9 +707,10 @@ ipcMain.handle('settings:get', () => publicSettings());
 ipcMain.handle('settings:save', async (_e, patch) => {
   const { providerConfig } = patch || {};
   const avatarBefore = (currentAvatar() || {}).file;
-  const levelBefore = settings.reactionLevel;
+  const levelBefore = settings.reactionLevel, factsBefore = settings.reactionFacts;
   settings = { ...settings, ...sanitizeSettings(patch || {}) };
   if (settings.reactionLevel !== levelBefore) reactions().setLevel(settings.reactionLevel);
+  if (factsBefore !== false && settings.reactionFacts === false) reactions().forget();
   if (!settings.voiceInput && voice) voice.engine.stop();   // voice input off: free the speech engine at once
   updateTalkShortcut();
   if (patch && typeof patch.updateRepo === 'string') {
@@ -1432,6 +1434,7 @@ ipcMain.handle('chat:send', async (e, text) => {
       history = trimmedHistory(history);
       try {
         noted = memory().applyOps(ops);
+        if (ops.some((op) => op.type === 'forget')) reactions().forget();
         if (settings.memoryKeepSessions !== false) memory().appendExchange(text0, stripMoodTags(answer));
       } catch (err) {
         console.warn('[memory] could not save:', err.message);

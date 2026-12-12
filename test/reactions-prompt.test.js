@@ -52,3 +52,16 @@ test('what she said on her own goes along with the next message', () => {
   const four = ownLinesNote([line(9, 'one'), line(10, 'two'), line(11, 'three'), line(12, 'four')]);
   assert.ok(!four.includes('one') && four.includes('two') && four.includes('four'));
 });
+
+test('thinking aloud and introductions are cut off', () => {
+  assert.deepEqual(cleanLine('<think>The user wants a remark [happy]</think>\n[smug] You again.'), { text: 'You again.', mood: 'smug' });
+  assert.deepEqual(cleanLine('thinking...</think>You again.'), { text: 'You again.', mood: null });
+  assert.deepEqual(cleanLine('Here is a remark:\n\n"[smug] You again."'), { text: 'You again.', mood: 'smug' });
+  assert.deepEqual(cleanLine('Here is the thing: entropy wins.'), { text: 'Here is the thing: entropy wins.', mood: null });
+});
+
+test('leftovers that nobody should hear make it unusable', () => {
+  for (const bad of ['<think>The user wants', '[remember: likes tea', '[sighs] You again.', '```\nYou again.\n```',
+    '1. One idea.\n2. Second idea.\n3. Third.', '- One.\n- Two.', '* One.\n* Two.']) assert.equal(cleanLine(bad), null, bad);
+  assert.equal(cleanLine('3.14 is close enough.').text, '3.14 is close enough.');
+});
