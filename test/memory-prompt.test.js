@@ -1,10 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { memorySection, factsWithinBudget, recallSection } = require('../memory/prompt.js');
+const { memoryInstructions, factsSection, factsWithinBudget, recallSection } = require('../memory/prompt.js');
 const { MEMORY_TAGS } = require('../memory/tags.js');
 
 const fact = (id, text, updated = '2026-12-01T00:00:00Z') => ({ id, text, created: updated, updated });
 const base = { facts: [fact('f2', 'Likes tea'), fact('f1', 'Name is Sam')], today: '2026-12-11', auto: true };
+const memorySection = (o) => memoryInstructions(o) + '\n' + factsSection(o);
 
 test('lists facts by id, with today', () => {
   const s = memorySection(base);
@@ -48,11 +49,5 @@ test('recall section lists hits with dates', () => {
 
 test('recall with no hits says she does not remember', () => assert.ok(recallSection([]).includes('do not remember')));
 
-test('claude system blocks: cached base, one-off recall left uncached', () => {
-  const { claudeSystemBlocks } = require('../memory/prompt.js');
-  assert.deepEqual(claudeSystemBlocks('BASE'), [{ type: 'text', text: 'BASE', cache_control: { type: 'ephemeral' } }]);
-  assert.deepEqual(claudeSystemBlocks('BASE', 'FOUND'), [
-    { type: 'text', text: 'BASE', cache_control: { type: 'ephemeral' } },
-    { type: 'text', text: 'FOUND' }
-  ]);
-});
+test('a new fact or a new day leaves the instructions alone', () =>
+  assert.equal(memoryInstructions(base), memoryInstructions({ ...base, facts: [], today: '2026-12-12' })));

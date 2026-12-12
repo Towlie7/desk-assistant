@@ -1,6 +1,7 @@
 // The tools part of her system prompt (only tools not set to Never), the hidden time stamp put in front of
 // each user message, and the text that carries lookup results into the second request. The section only
-// changes when the tool settings, the weather city or the pending timers change, so caching keeps working.
+// changes when the tool settings or the weather city change; the pending timers, which change often, are
+// a separate text (pendingSection), so the section can stay cached.
 
 const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const pad = (n) => String(n).padStart(2, '0');
@@ -10,8 +11,10 @@ function timeStamp(d = new Date()) {
   return `[${DAY[d.getDay()]} ${pad(d.getHours())}:${pad(d.getMinutes())}]`;
 }
 
-function toolsSection({ modes, pending = [], city = '' }) {
-  const on = (id) => modes && modes[id] && modes[id] !== 'never';
+const isOn = (modes, id) => !!(modes && modes[id] && modes[id] !== 'never');
+
+function toolsSection({ modes, city = '' }) {
+  const on = (id) => isOn(modes, id);
   const actions = [], lookups = [];
   if (on('timers')) {
     actions.push('[timer: 10m | label] starts a timer (90s, 10m, 1h30m); [remind: YYYY-MM-DD HH:MM | what] or [remind: HH:MM | what] sets a reminder; [cancel: r3] cancels one.');
@@ -35,12 +38,14 @@ function toolsSection({ modes, pending = [], city = '' }) {
   out.push('Use an action only when the user asks for it or clearly wants it, and say in a few words what you are doing. ' +
     'Never write a tag as an example or when explaining. If the user declines something, accept it. ' +
     'Each user message starts with the local time, like [Thu 14:32]; never write that yourself.');
-  if (on('timers')) {
-    out.push('Pending timers and reminders: ' + (pending.length
-      ? '\n' + pending.map((p) => `- ${p.id}: ${dateTime(p.due)}, ${p.label || (p.kind === 'timer' ? 'timer' : 'reminder')}`).join('\n')
-      : 'none.'));
-  }
   return out.join('\n');
+}
+
+function pendingSection({ modes, pending = [] }) {
+  if (!isOn(modes, 'timers')) return '';
+  return 'Pending timers and reminders: ' + (pending.length
+    ? '\n' + pending.map((p) => `- ${p.id}: ${dateTime(p.due)}, ${p.label || (p.kind === 'timer' ? 'timer' : 'reminder')}`).join('\n')
+    : 'none.');
 }
 
 function lookupSection(texts) {
@@ -48,4 +53,4 @@ function lookupSection(texts) {
   return 'Lookup results:\n' + texts.join('\n\n') + '\nAnswer from this. Do not write lookup tags again.';
 }
 
-module.exports = { toolsSection, timeStamp, lookupSection, dateTime };
+module.exports = { toolsSection, pendingSection, timeStamp, lookupSection, dateTime };

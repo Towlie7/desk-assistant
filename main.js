@@ -12,14 +12,15 @@ const { createMemoryStore } = require('./memory/store');
 const { parseMemoryTags, allowedOps } = require('./memory/tags');
 const { parseToolTags, createHiddenTagStripper } = require('./tools/tags');
 const { sanitizeModes } = require('./tools/policy');
-const { toolsSection, timeStamp, lookupSection } = require('./tools/prompt');
+const { toolsSection, pendingSection, timeStamp, lookupSection } = require('./tools/prompt');
 const { createReminders, dueLine } = require('./tools/reminders');
 const { listStartMenuApps, parseStartApps } = require('./tools/open');
 const { createWeather, unitFor } = require('./tools/weather');
 const { captureScreen } = require('./tools/screen');
 const { createRunner } = require('./tools/runner');
 const { searchSessions } = require('./memory/search');
-const { memorySection, recallSection, factsWithinBudget, claudeSystemBlocks } = require('./memory/prompt');
+const { memoryInstructions, factsSection, recallSection, factsWithinBudget } = require('./memory/prompt');
+const { claudeRequest, trimmedHistory, usageLine } = require('./chat/claude');
 const { createVoiceInstaller, silentWav, hasNvidiaGpu } = require('./voice/installer');
 const { createWhisperEngine } = require('./voice/engine');
 const voiceCatalog = require('./voice/catalog');
@@ -63,7 +64,6 @@ protocol.registerSchemesAsPrivileged([
 // Window layout at 100% size: the avatar area is 320 x 420; opening the chat adds 280 above it.
 const BASE = { stageW: 320, stageH: 420, chatH: 280, minChatH: 200, expandedMinW: 380 };
 const SERVED_DIRS = ['renderer', 'models', 'node_modules']; // the only folders app:// may read from
-const MAX_HISTORY = 40;
 const THEMES = ['amadeus', 'divergence', 'labcoat'];
 
 const PROVIDER_DEFAULTS = {
@@ -1051,48 +1051,41 @@ function todayLocal() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function trimHistory() {
-  if (history.length > MAX_HISTORY) history = history.slice(-MAX_HISTORY);
-  while (history.length && history[0].role !== 'user') history.shift(); // APIs want the first message from the user
-}
-
+// Her system prompt in two parts: what stays the same from message to message, and what changes when she
+// learns a fact, a timer starts or ends, or the day turns. Keeping them apart lets services cache the first.
 function systemText(cfg) {
-  let mem = '';
+  const fixed = [], changing = [];
   try {
-    mem = memorySection({ facts: memory().facts(), today: todayLocal(), auto: settings.memoryAuto !== false });
-  } catch (err) {
-    console.warn('[memory] left out of this message:', err.message);
-  }
-  let tools = '';
-  try {
-    tools = toolsSection({ modes: settings.toolModes, pending: reminders().list(), city: settings.weatherCity });
+    fixed.push(toolsSection({ modes: settings.toolModes, city: settings.weatherCity }));
+    changing.push(pendingSection({ modes: settings.toolModes, pending: reminders().list() }));
   } catch (err) {
     console.warn('[tools] left out of this message:', err.message);
   }
-  return buildSystemText(settings.systemPrompt, cfg, settings.moods !== false, [tools, mem].filter(Boolean).join('\n\n'));
+  try {
+    const facts = factsSection({ facts: memory().facts(), today: todayLocal() });
+    fixed.push(memoryInstructions({ auto: settings.memoryAuto !== false }));
+    changing.unshift(facts);
+  } catch (err) {
+    console.warn('[memory] left out of this message:', err.message);
+  }
+  return {
+    fixed: buildSystemText(settings.systemPrompt, cfg, settings.moods !== false, fixed.filter(Boolean).join('\n\n')),
+    changing: changing.filter(Boolean).join('\n\n')
+  };
 }
 
-// Prompt caching: the system text and the conversation so far are marked for caching, so later
-// messages in the same chat pay much less for them. Below the model's minimum size it does nothing.
-// extra: what a [recall: ...] found, for the second request of a recall only.
+// The request itself, with its cache marks, is built in chat/claude.js.
+// extra: what a [recall: ...] or a lookup found, for the second request only.
 // images: a screenshot for a [look: screen], added to the last user message of this request only.
 async function chatClaude(key, cfg, onDelta, system, extra = '', images = []) {
   const client = new Anthropic({ apiKey: key });
-  const messages = history.map((m, i) => i === history.length - 1
-    ? { role: m.role, content: [
-      { type: 'text', text: m.content, cache_control: { type: 'ephemeral' } },
-      ...images.map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.mediaType, data: im.data } }))
-    ] }
-    : m);
-  const stream = client.messages.stream({
-    model: cfg.model,
-    max_tokens: 1024,
-    system: claudeSystemBlocks(system, extra),
-    messages
-  });
+  const stream = client.messages.stream(claudeRequest({ model: cfg.model, system, history, extra, images }));
   stream.on('text', onDelta);
   const final = await stream.finalMessage();
-  return final.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  console.log('[chat] claude', usageLine(final.usage));
+  const out = final.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  if (!out) throw new Error(`${cfg.label} sent an empty reply (${final.stop_reason}).`);
+  return out;
 }
 
 // Where to send chat requests for a service. Amazon Bedrock builds its address from the region, and
@@ -1149,7 +1142,7 @@ async function chatOpenAIStyle(id, key, cfg, onDelta, system, extra = '', images
   const body = {
     model: cfg.model,
     stream: true,
-    messages: [{ role: 'system', content: extra ? system + '\n\n' + extra : system }, ...msgs]
+    messages: [{ role: 'system', content: [system.fixed, system.changing, extra].filter(Boolean).join('\n\n') }, ...msgs]
   };
   if (id === 'gemini') body.reasoning_effort = 'low'; // keep replies quick
 
@@ -1260,7 +1253,7 @@ ipcMain.handle('chat:send', async (e, text) => {
     let noted = [];
     if (epoch === chatEpoch) {           // skip if the conversation was cleared while we waited
       history.push({ role: 'assistant', content: answer });
-      trimHistory();
+      history = trimmedHistory(history);
       try {
         noted = memory().applyOps(ops);
         if (settings.memoryKeepSessions !== false) memory().appendExchange(text0, stripMoodTags(answer));

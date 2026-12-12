@@ -25,12 +25,12 @@ function moodInstruction() {
     'The user never sees the tags, so never mention them. Anything else (code, links, lists) you write as usual.';
 }
 
-// memoryText (see memory/prompt.js) goes last, so the parts that never change stay in front.
-function buildSystemText(base, cfg, moodsOn, memoryText = '') {
+// more: the tool and memory instructions (tools/prompt.js, memory/prompt.js).
+function buildSystemText(base, cfg, moodsOn, more = '') {
   let text = base +
     `\n\n(For reference only: you are running on the model "${cfg.model}" via ${cfg.label}. Mention this only if asked.)`;
   if (moodsOn) text += '\n\n' + moodInstruction();
-  return memoryText ? text + '\n\n' + memoryText : text;
+  return more ? text + '\n\n' + more : text;
 }
 
 module.exports = { MOOD_NAMES, MOOD_ALIASES, stripMoodTags, moodInstruction, buildSystemText };
