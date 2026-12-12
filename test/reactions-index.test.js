@@ -199,3 +199,16 @@ test('her mode decides the manner for the AI and the built-in lines', async () =
   assert.ok(inSet('back', b.shown[0].text));
   assert.ok(inSet('drag', b.r.touch('drag', false).line.text));
 });
+
+test('a mode switched while the AI is writing: the old line is dropped, a new one is written', async () => {
+  const c = rig({ mode: { manner: 'OLD', set: 'kurisu' } });
+  c.ai = (k) => {
+    if (k.asked.length > 1) return '[happy] New mode line.';
+    k.mode = { manner: 'NEW', set: 'gentle' }; k.r.setLevel('normal');     // the level itself stays the same
+    return '[smug] Old mode line.';
+  };
+  await c.r.tick(); assert.equal(c.shown.length, 0);
+  c.t += MIN; await c.r.tick();
+  assert.deepEqual(c.shown.map((l) => l.text), ['New mode line.']);
+  assert.ok(c.asked[1].system.fixed.includes('NEW'));
+});

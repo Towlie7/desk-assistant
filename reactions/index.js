@@ -16,6 +16,7 @@ function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts
   now = Date.now, random = Math.random, log = console.log, aiTimeout = 15000 }) {
   let running = false, blocked = false, lastChatAt = 0, talks = 0;   // talks: bumps when you talk to her or change the level
   let aiRestUntil = 0, canCheck = null, savedAt = -Infinity, nextId = 1;
+  let switches = 0;                // bumps when her level or mode changes: a line written before that is not hers any more
   let forgets = 0;                 // bumps when she has to forget something
   let ready = null;                // { event, line }: a line that is waiting for its moment
   let said = [];                   // her own lines since your last message: { at, text }
@@ -71,7 +72,9 @@ function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts
     if (await isBusy()) { engine.postpone(); return; }
     if (interrupted()) { engine.postpone(); return; }
     if (!ready || ready.event !== event) {
+      const mode = switches;
       const found = await findLine(event);
+      if (switches !== mode) { engine.postpone(); return; }
       ready = { event, line: found.line };
       if (interrupted()) { engine.postpone(); return; }
       if (found.asked && (await isBusy() || interrupted())) { engine.postpone(); return; }   // that took a moment: look again
@@ -111,7 +114,7 @@ function createReactions({ engine, picker, busyCheck, ask, getSettings, getFacts
         return { from, note };
       } finally { running = false; }
     },
-    setLevel(name) { talks++; ready = null; engine.setLevel(name); },
+    setLevel(name) { talks++; switches++; ready = null; engine.setLevel(name); },
     setPageBlocked(b) { blocked = !!b; },
     chatted() { lastChatAt = now(); talks++; },
     takeOwnLines() { const lines = said; said = []; return lines; },

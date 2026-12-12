@@ -529,10 +529,10 @@ function openSettingsWindow(opts) {
     if (!settingsWin || settingsWin.isDestroyed()) return;
     settingsWin.show();
     settingsWin.focus();
-    if (opts) settingsWin.webContents.send('settings:focus', opts);
   });
   settingsWin.on('closed', () => { settingsWin = null; });
-  settingsWin.loadURL('app://local/renderer/settings.html');
+  // In the address, because a message could arrive before the page listens.
+  settingsWin.loadURL('app://local/renderer/settings.html' + (opts ? '#' + opts.focus : ''));
 }
 
 function closeSettingsWindow() {
@@ -739,8 +739,7 @@ ipcMain.handle('settings:save', async (_e, patch) => {
   const avatarBefore = (currentAvatar() || {}).file;
   const factsBefore = settings.reactionFacts;
   withLevel(() => {
-    settings = { ...settings, ...sanitizeSettings(patch || {}), ...modes };
-    settings.mode = activeMode(settings).id;      // the mode in use may just have been deleted
+    settings = { ...settings, ...sanitizeSettings(patch || {}) };
   });
   if (factsBefore !== false && settings.reactionFacts === false) reactions().forget();
   if (!settings.voiceInput && voice) voice.engine.stop();   // voice input off: free the speech engine at once
@@ -789,6 +788,11 @@ ipcMain.handle('settings:save', async (_e, patch) => {
       p.keyEnc = (await safeStorage.encryptStringAsync(providerConfig.apiKey.trim())).toString('base64');
     }
   }
+  // Her modes last: a save that was refused above must not change or delete what the user wrote.
+  withLevel(() => {
+    Object.assign(settings, modes);
+    settings.mode = activeMode(settings).id;      // the mode in use may just have been deleted
+  });
   saveSettings();
   if (settingsWin && !settingsWin.isDestroyed()) settingsWin.setAlwaysOnTop(!!settings.alwaysOnTop);
   if (win) {
@@ -1469,7 +1473,8 @@ ipcMain.handle('chat:send', async (e, text) => {
     const answer = reply.text;
     let noted = [];
     if (epoch === chatEpoch) {           // skip if the conversation was cleared while we waited
-      history.push({ role: 'assistant', content: answer });
+      // A reply of nothing but hidden tags: services refuse an empty message in the conversation.
+      history.push({ role: 'assistant', content: answer.trim() ? answer : '...' });
       history = trimmedHistory(history);
       try {
         noted = memory().applyOps(ops);

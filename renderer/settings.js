@@ -858,19 +858,21 @@
     fill();
   });
 
-  // opts.focus 'token': her updater asks for a new token there.
-  window.api.on('settings:focus', (opts) => {
-    if (opts && opts.focus === 'persona') showPage('persona');
-    if (opts && opts.focus === 'token') {
+  // 'persona': from her menu. 'token': her updater asks for a new token there.
+  function focusOn(what) {
+    if (what === 'persona') showPage('persona');
+    if (what === 'token') {
       showPage('updates');
       const box = $('s-token');
       box.focus();
       $('s-tokenhint').textContent = 'Paste a new token here, then press Check now.';
     }
-  });
+  }
+  window.api.on('settings:focus', (opts) => focusOn(opts && opts.focus));   // the window was already open
 
   fill();
   let start = 'ai';
   try { start = localStorage.getItem('settingsPage') || 'ai'; } catch { /* first time */ }
   showPage(start);
+  focusOn(location.hash.slice(1));
 })();
