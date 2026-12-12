@@ -556,7 +556,13 @@ if (gotLock) {
     protocol.handle('app', (req) => {
       const full = resolveAppPath(req.url);
       if (!full) return new Response('Not found', { status: 404 });
-      return net.fetch(pathToFileURL(full).toString());
+      return net.fetch(pathToFileURL(full).toString()).then((r) => {
+        // These two let her voice engine use several CPU threads. Everything her pages load comes from app://.
+        const headers = new Headers(r.headers);
+        headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+        headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
+        return new Response(r.body, { status: r.status, headers });
+      });
     });
 
     loadSettings();
