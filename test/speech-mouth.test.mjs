@@ -114,3 +114,19 @@ test('guessWord copes with anything', () => {
   assert.deepEqual(guessWord('😀', 0.4), []);
   for (const w of ['42', "don't", 'rhythm', 'Ünë', 'A']) for (const c of guessWord(w, 0.3)) assert.ok(total(c) <= 1);
 });
+
+test('guessWord knows the common words and endings spelling gets wrong', () => {
+  const widest = (w) => {
+    const total = {};
+    for (const c of guessWord(w, 0.3)) for (const k of ['aa', 'ih', 'ou', 'ee', 'oh']) total[k] = (total[k] || 0) + c[k] * (c.end - c.t);
+    return Object.entries(total).sort((a, b) => b[1] - a[1])[0][0];
+  };
+  for (const w of ['oh', 'no', 'go', 'so', 'home']) assert.equal(widest(w), 'oh', w);
+  for (const w of ['you', 'to', 'do', 'who']) assert.equal(widest(w), 'ou', w);
+  for (const w of ['me', 'he', 'be']) assert.equal(widest(w), 'ee', w);
+  for (const w of ['what', 'hot']) assert.equal(widest(w), 'aa', w);
+});
+
+test('guessWord is not fooled by words that are also built-in names', () => {
+  for (const w of ['constructor', 'valueOf', '__proto__', 'toString']) assert.ok(guessWord(w, 0.3).length, w);
+});

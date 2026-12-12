@@ -75,15 +75,24 @@ const SPELLING = [
   ['th', 'θ'], ['sh', 'ʃ'], ['ch', 'ʧ'], ['ph', 'f'], ['wh', 'w'], ['ck', 'k'], ['ng', 'ŋ'], ['qu', 'kw'],
   ['a', 'æ'], ['e', 'ɛ'], ['i', 'ɪ'], ['o', 'ɑ'], ['u', 'ʌ'], ['y', 'i'], ['j', 'ʤ'], ['r', 'ɹ'], ['x', 'ks'], ['c', 'k'], ['q', 'k']
 ];
+// Common words that are not said the way they are spelled.
+const SAID = new Map(Object.entries({ oh: 'O', you: 'ju', your: 'jɔɹ', to: 'tu', do: 'du', who: 'hu', two: 'tu', into: 'ɪntu', the: 'ðə', me: 'mi', he: 'hi', she: 'ʃi', we: 'wi', be: 'bi', what: 'wʌt', was: 'wʌz' }));
+const LONG = { a: 'A', i: 'I', o: 'O', u: 'u', y: 'I' };
 export function guessWord(word, seconds) {
   let w = String(word).normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (/[aiouy][a-z]*[^aeiou]e$/.test(w)) w = w.slice(0, -1);   // a silent e
-  const sounds = [];
+  const sounds = [...(SAID.get(w) || '')];
+  if (sounds.length) w = '';
+  let tail = [];
+  const silentE = w.match(/^(.*?)([aiouy])([^aeiouy])e$/);     // home, time: the vowel is long, the e silent
+  if (silentE) { w = silentE[1]; tail = [LONG[silentE[2]], silentE[3] === 'c' ? 's' : silentE[3]]; }
+  else if (/[aiouy][a-z]*[^aeiou]e$/.test(w)) w = w.slice(0, -1);
+  else if (/[^aeiou]o$/.test(w)) { w = w.slice(0, -1); tail = ['O']; }   // no, hello
   while (w) {
     if (/^\d/.test(w)) { sounds.push('ə', 't'); w = w.slice(1); continue; }
     const hit = SPELLING.find(([s]) => w.startsWith(s));
     sounds.push(...(hit ? hit[1] : w[0]));
     w = w.slice(hit ? hit[0].length : 1);
   }
+  sounds.push(...tail);
   return buildTimeline({ phonemes: sounds, durations: sounds.map((p) => vowelOf(p) ? 2 : 1), audioSeconds: seconds, lead: 0 });
 }

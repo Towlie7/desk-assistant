@@ -22,22 +22,23 @@ function trimSilence(samples, rate) {
   return { samples: samples.subarray(a, b), from: a / rate };
 }
 
-// Waits for a promise, but not longer than ms.
-function within(promise, ms) {
+// Waits for a promise, but not longer than ms, nor after the run was cancelled.
+function within(promise, ms, over) {
   let timer;
-  return Promise.race([promise, new Promise((_, reject) => {
+  return Promise.race([promise, over, new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error('the voice engine took too long')), ms);
   })]).finally(() => clearTimeout(timer));
 }
 
 // audio: { now(), heard(), play(samples, rate, at, { onStart, onEnd }) -> { end, stop() } } (audio.js)
 export function createNaturalSynth({ engine, audio, mouth, firstMs = 8000, laterMs = 30000 }) {
-  let run = null;   // everything since the last cancel: { queue, sounds, cues, nextAt, tail, any }
+  let run = null;   // everything since the last cancel: { queue, sounds, cues, nextAt, tail, any, over, stop }
 
   function cancel() {
     if (!run) return;
     const r = run;
     run = null;
+    r.stop();
     for (const s of r.sounds) s.stop();
     engine.cancelAll();
     mouth.stop();
@@ -46,6 +47,7 @@ export function createNaturalSynth({ engine, audio, mouth, firstMs = 8000, later
   function speak(u) {
     const fresh = !run;
     if (fresh) run = { queue: [], sounds: new Set(), cues: [], nextAt: 0, tail: Promise.resolve(), any: false };
+    if (fresh) { const r = run; r.over = new Promise((resolve) => { r.stop = resolve; }); }
     const parts = splitSentences(u.text).map((text) => {
       const made = engine.synth({ text, voice: u.voice, speed: u.rate });
       made.catch(() => {});                  // handled when its turn comes, or no longer wanted
@@ -82,7 +84,7 @@ export function createNaturalSynth({ engine, audio, mouth, firstMs = 8000, later
       for (let i = 0; i < parts.length; i++) {
         let sound;
         try {
-          sound = await within(parts[i].made, r.any ? laterMs : firstMs);
+          sound = await within(parts[i].made, r.any ? laterMs : firstMs, r.over);
         } catch (err) {
           await heard;
           if (run !== r) return;

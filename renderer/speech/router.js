@@ -13,7 +13,6 @@ export function createRouter({ natural, windows, toWindows, onProblem = () => {}
     const w = toWindows(text);
     held.add(w);
     w.onstart = () => { if (!started) u.onstart(); };
-    w.onboundary = (e) => { if (u.onboundary) u.onboundary(e, w); };
     w.onend = () => { held.delete(w); u.onend(); };
     w.onerror = (e) => { held.delete(w); u.onerror(e); };
     windows.speak(w);

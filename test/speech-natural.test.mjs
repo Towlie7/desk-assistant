@@ -1,9 +1,12 @@
-import { test } from 'node:test';
+import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createNaturalSynth } from '../renderer/speech/natural.js';
 
 const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); };
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} vs ${b}`);
+
+let last = null;
+afterEach(() => { if (last) last.cancel(); });   // a test may stop with a sentence still being waited for
 
 function setup(extra = {}) {
   let clock = 0;
@@ -47,7 +50,8 @@ function setup(extra = {}) {
     onstart: () => events.push(name + ' start'), onend: () => events.push(name + ' end'),
     onerror: (e) => events.push(name + ' error: ' + e.error + ' | ' + e.rest)
   });
-  return { synth: createNaturalSynth({ engine, audio, mouth, ...extra }), engine, mouth, asked, played, events, advance, answer, utter };
+  last = createNaturalSynth({ engine, audio, mouth, ...extra });
+  return { synth: last, engine, mouth, asked, played, events, advance, answer, utter };
 }
 
 test('the first sentence plays while the second is being made', async () => {
@@ -187,4 +191,21 @@ test('silence around a sentence is trimmed, and the mouth still matches', async 
   const vowel = t.mouth.cues.find((c) => c.aa > 0);
   near(vowel.t, p.at);                        // 0.05 s into the sound, moved 0.05 s early
   near(vowel.end, p.at + 1);
+});
+
+test('a cancelled run stops waiting for its sentences', async () => {
+  const t = setup({ laterMs: 400 });
+  let late = false;
+  const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout, open = new Set();
+  globalThis.setTimeout = (f, ms, ...a) => { const id = realSet(() => { open.delete(id); if (ms === 400) late = true; f(...a); }, ms); open.add(id); return id; };
+  globalThis.clearTimeout = (id) => { open.delete(id); realClear(id); };
+  try {
+    t.synth.speak(t.utter('a', 'One here. Two here.'));
+    await t.answer(0, 1);
+    assert.equal(open.size, 1);
+    t.synth.cancel();
+    await settle();
+    assert.equal(open.size, 0);
+  } finally { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; }
+  assert.equal(late, false);
 });
