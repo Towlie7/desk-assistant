@@ -43,6 +43,7 @@
       "chat/**/*",
       "memory/**/*",
       "tools/**/*",
+      "reactions/**/*",
       "renderer/**/*",
       {
         "from": "node_modules/three/examples/jsm",

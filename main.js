@@ -1,5 +1,5 @@
 // Project Makise: main process (window, settings, AI requests, system menu).
-const { app, BrowserWindow, ipcMain, Menu, protocol, net, screen, globalShortcut, safeStorage, dialog, shell, clipboard, desktopCapturer, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, protocol, net, screen, globalShortcut, safeStorage, dialog, shell, clipboard, desktopCapturer, Notification, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -20,6 +20,12 @@ const { captureScreen } = require('./tools/screen');
 const { createRunner } = require('./tools/runner');
 const { searchSessions } = require('./memory/search');
 const { memoryInstructions, factsSection, recallSection, factsWithinBudget } = require('./memory/prompt');
+const { LEVEL_NAMES, createEngine } = require('./reactions/engine');
+const { createPicker } = require('./reactions/lines');
+const { ownLinesNote } = require('./reactions/prompt');
+const { createBusyCheck } = require('./reactions/busy');
+const { createStore } = require('./reactions/store');
+const { createReactions } = require('./reactions');
 const { claudeRequest, trimmedHistory, usageLine } = require('./chat/claude');
 const { createVoiceInstaller, silentWav, hasNvidiaGpu, SPEECH_KIND } = require('./voice/installer');
 const speechCatalog = require('./voice/speech-catalog');
@@ -67,6 +73,7 @@ protocol.registerSchemesAsPrivileged([
 const BASE = { stageW: 320, stageH: 420, chatH: 280, minChatH: 200, expandedMinW: 380 };
 const SERVED_DIRS = ['renderer', 'models', 'node_modules']; // the only folders app:// may read from
 const THEMES = ['amadeus', 'divergence', 'labcoat'];
+const REACTION_SOURCES = ['gemini', 'chat', 'builtin'];
 
 const PROVIDER_DEFAULTS = {
   claude: { label: 'Claude (Anthropic)', model: 'claude-sonnet-5-5', baseUrl: '', keyEnc: '' },
@@ -104,6 +111,10 @@ const DEFAULTS = {
   theme: 'amadeus',     // the look of her chat and settings: 'amadeus', 'divergence' or 'labcoat'
   avatar: '',           // file name of the chosen model in the models folder; '' = the first .vrm (as before)
   toolModes: sanitizeModes(),   // per tool: 'always', 'ask' or 'never' (tools/policy.js)
+  reactionLevel: 'normal',    // how often she acts on her own: 'off', 'quiet', 'normal' or 'chatty' (reactions/engine.js)
+  reactionSource: 'gemini',   // who writes those lines: 'gemini', 'chat' (the AI she talks through) or 'builtin'
+  reactionFacts: true,        // those requests may include what she remembers about the user
+  reactionLines: '',          // the user's own lines, one per line; they never leave this PC
   weatherCity: '',      // shown name of her home city for [weather], '' = none
   weatherPlace: null,   // { name, country, lat, lon }, from Open-Meteo's place search when the city is saved
   weatherUnit: 'auto',  // 'auto' (from the locale), 'c' or 'f'
@@ -223,7 +234,7 @@ function sanitizeSettings(p) {
   const out = {};
   if (typeof p.provider === 'string' && settings.providers[p.provider]) out.provider = p.provider;
   if (typeof p.systemPrompt === 'string') out.systemPrompt = p.systemPrompt.slice(0, 4000);
-  for (const k of ['voiceEnabled', 'alwaysOnTop', 'idleGestures', 'moods', 'clickThrough', 'autoUpdate', 'memoryAuto', 'memoryKeepSessions']) {
+  for (const k of ['voiceEnabled', 'alwaysOnTop', 'idleGestures', 'moods', 'clickThrough', 'autoUpdate', 'memoryAuto', 'memoryKeepSessions', 'reactionFacts']) {
     if (typeof p[k] === 'boolean') out[k] = p[k];
   }
   if (typeof p.voiceName === 'string') out.voiceName = p.voiceName;
@@ -234,6 +245,9 @@ function sanitizeSettings(p) {
   }
   if (p.framing === 'full' || p.framing === 'upper') out.framing = p.framing;
   if (p.toolModes && typeof p.toolModes === 'object') out.toolModes = sanitizeModes({ ...settings.toolModes, ...p.toolModes });
+  if (LEVEL_NAMES.includes(p.reactionLevel)) out.reactionLevel = p.reactionLevel;
+  if (REACTION_SOURCES.includes(p.reactionSource)) out.reactionSource = p.reactionSource;
+  if (typeof p.reactionLines === 'string') out.reactionLines = p.reactionLines.slice(0, 4000);
   if (['auto', 'c', 'f'].includes(p.weatherUnit)) out.weatherUnit = p.weatherUnit;
   if (p.avatar === '' || (typeof p.avatar === 'string' && listAvatars().some((a) => a.file === p.avatar))) out.avatar = p.avatar;
   Object.assign(out, sanitizeVoiceSettings(p));
@@ -572,6 +586,8 @@ if (gotLock) {
     win.webContents.once('did-finish-load', () => setTimeout(startReminders, 1500));   // the page shows what is due
     setTimeout(() => startMenuApps().catch(() => {}), 5000);   // read her app list early, so the first "open app" is quick
 
+    win.webContents.once('did-finish-load', () => setTimeout(startReactions, 8000));   // let her settle in first
+
     updater = createUpdater({
       app,
       fetch: (url, opts) => net.fetch(url, opts),
@@ -633,6 +649,7 @@ app.on('will-quit', () => {
   if (updater) updater.stop();
   if (memoryStore) memoryStore.endSession();
   if (reminderStore) reminderStore.stop();
+  stopReactions();
 });
 
 // ------------------------------------------------------------------ settings and model IPC
@@ -678,7 +695,9 @@ ipcMain.handle('settings:get', () => publicSettings());
 ipcMain.handle('settings:save', async (_e, patch) => {
   const { providerConfig } = patch || {};
   const avatarBefore = (currentAvatar() || {}).file;
+  const levelBefore = settings.reactionLevel;
   settings = { ...settings, ...sanitizeSettings(patch || {}) };
+  if (settings.reactionLevel !== levelBefore) reactions().setLevel(settings.reactionLevel);
   if (!settings.voiceInput && voice) voice.engine.stop();   // voice input off: free the speech engine at once
   updateTalkShortcut();
   if (patch && typeof patch.updateRepo === 'string') {
@@ -1174,6 +1193,7 @@ ipcMain.on('update:install', () => { if (updater) updater.install(); });
 function clearHistory() {
   history = [];
   chatEpoch++;
+  reactions().clearOwnLines();
   for (const answer of [...cards.values()]) answer(false);   // a waiting card counts as Deny
   memory().endSession();
 }
@@ -1217,9 +1237,10 @@ function systemText(cfg) {
 // The request itself, with its cache marks, is built in chat/claude.js.
 // extra: what a [recall: ...] or a lookup found, for the second request only.
 // images: a screenshot for a [look: screen], added to the last user message of this request only.
-async function chatClaude(key, cfg, onDelta, system, extra = '', images = []) {
-  const client = new Anthropic({ apiKey: key });
-  const stream = client.messages.stream(claudeRequest({ model: cfg.model, system, history, extra, images }));
+// once: { messages, timeout } for a request of its own, outside the conversation and without retries (reactions).
+async function chatClaude(key, cfg, onDelta, system, extra = '', images = [], once = null) {
+  const client = new Anthropic({ apiKey: key, ...(once ? { timeout: once.timeout, maxRetries: 0 } : {}) });
+  const stream = client.messages.stream(claudeRequest({ model: cfg.model, system, history: once ? once.messages : history, extra, images }));
   stream.on('text', onDelta);
   const final = await stream.finalMessage();
   console.log('[chat] claude', usageLine(final.usage));
@@ -1254,8 +1275,8 @@ function errorHint(id, status) {
 
 // One chat request. net.fetch uses the same network stack as Chrome (system proxy, certificates, VPN settings).
 // Busy or rate-limited responses (503, 429...) are retried a few times before giving up.
-async function postChat(url, key, body, model) {
-  const waits = [2000, 5000, 10000];
+async function postChat(url, key, body, model, once = null) {
+  const waits = once ? [] : [2000, 5000, 10000];
   let res;
   for (let attempt = 0; ; attempt++) {
     console.log('[chat] sending to', url, 'model', model, 'attempt', attempt + 1);
@@ -1263,7 +1284,7 @@ async function postChat(url, key, body, model) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(60000)
+      signal: AbortSignal.timeout(once ? once.timeout : 60000)
     });
     console.log('[chat] response status', res.status);
     if (res.ok || ![429, 500, 502, 503, 504].includes(res.status) || attempt >= waits.length) return res;
@@ -1273,9 +1294,10 @@ async function postChat(url, key, body, model) {
 }
 
 // Gemini, Groq, Ollama, Amazon Bedrock and most other services speak the same "OpenAI-style" API.
-async function chatOpenAIStyle(id, key, cfg, onDelta, system, extra = '', images = []) {
+async function chatOpenAIStyle(id, key, cfg, onDelta, system, extra = '', images = [], once = null) {
   const bases = endpointsFor(id, cfg);
-  const msgs = history.map((m, i) => i === history.length - 1 && images.length
+  const talk = once ? once.messages : history;
+  const msgs = talk.map((m, i) => i === talk.length - 1 && images.length
     ? { role: m.role, content: [{ type: 'text', text: m.content },
       ...images.map((im) => ({ type: 'image_url', image_url: { url: `data:${im.mediaType};base64,${im.data}` } }))] }
     : m);
@@ -1288,7 +1310,7 @@ async function chatOpenAIStyle(id, key, cfg, onDelta, system, extra = '', images
 
   let res;
   for (const base of bases) {
-    res = await postChat(base.replace(/\/+$/, '') + '/chat/completions', key, body, cfg.model);
+    res = await postChat(base.replace(/\/+$/, '') + '/chat/completions', key, body, cfg.model, once);
     if (res.status !== 404) break;       // a 404 can just mean the other form of the address is the right one
   }
 
@@ -1301,7 +1323,7 @@ async function chatOpenAIStyle(id, key, cfg, onDelta, system, extra = '', images
       if (err && err.message) msg = err.message;
       else if (j && j.message) msg = j.message;
     } catch { /* keep the raw text */ }
-    throw new Error(`${cfg.label} error ${res.status}: ${msg}${errorHint(id, res.status)}`);
+    throw Object.assign(new Error(`${cfg.label} error ${res.status}: ${msg}${errorHint(id, res.status)}`), { status: res.status });
   }
 
   // Server-sent events: one "data: {...}" line per chunk.
@@ -1332,6 +1354,8 @@ async function chatOpenAIStyle(id, key, cfg, onDelta, system, extra = '', images
 ipcMain.handle('chat:send', async (e, text) => {
   const epoch = chatEpoch;
   let pushed = false;
+  let ownLines = [];      // what she said on her own since the last message
+  reactions().chatted();
   try {
     const id = settings.provider;
     const cfg = settings.providers[id];
@@ -1340,7 +1364,8 @@ ipcMain.handle('chat:send', async (e, text) => {
     if (!cfg.model) return { error: `Enter a model name for ${cfg.label} in Settings.` };
     const text0 = String(text);
     // A hidden time stamp, so she always knows the time; not shown, not saved in her past conversations.
-    history.push({ role: 'user', content: timeStamp(new Date()) + ' ' + text0 });
+    ownLines = reactions().takeOwnLines();
+    history.push({ role: 'user', content: ownLinesNote(ownLines) + timeStamp(new Date()) + ' ' + text0 });
     pushed = true;
     // One request; memory and tool tags never reach the page. In the second request (lookups: false) a
     // repeated recall or lookup tag is just removed.
@@ -1410,7 +1435,7 @@ ipcMain.handle('chat:send', async (e, text) => {
     return { text: answer, noted, tools };
   } catch (err) {
     console.error('[chat error]', err);
-    if (pushed && epoch === chatEpoch) history.pop();
+    if (pushed && epoch === chatEpoch) { history.pop(); reactions().giveBack(ownLines); }
     if (err && err.name === 'TimeoutError') {
       return { error: 'No answer from the service after 60 seconds. This usually means the connection is blocked (VPN, firewall or antivirus), or the model is overloaded.' };
     }
@@ -1548,6 +1573,73 @@ function toolRunner() {
 ipcMain.handle('tools:list', () => ({ pending: reminders().list() }));
 ipcMain.handle('tools:cancel', (_e, id) => { const ok = reminders().cancel(String(id)); pushToolsChanged(); return ok; });
 
+// ------------------------------------------------------------------ acting on her own (reactions/*.js)
+
+// One line from the AI for something she says on her own: its own request, apart from the conversation.
+const REACTION_TIMEOUT = 15000;
+async function askReaction({ system, user }) {
+  const id = settings.reactionSource === 'chat' ? settings.provider : 'gemini';
+  const cfg = settings.providers[id];
+  const key = await getApiKey(id);
+  if (id !== 'ollama' && !key) throw new Error(`No API key for ${cfg.label} yet.`);
+  if (!cfg.model) throw new Error(`No model name for ${cfg.label} yet.`);
+  const once = { messages: [{ role: 'user', content: user }], timeout: REACTION_TIMEOUT };
+  return id === 'claude'
+    ? chatClaude(key, cfg, () => {}, system, '', [], once)
+    : chatOpenAIStyle(id, key, cfg, () => {}, system, '', [], once);
+}
+
+// The page says whether it could show the line; no answer counts as no.
+const waitingLines = new Map();   // id -> resolve
+function showReaction(line) {
+  if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { waitingLines.delete(line.id); resolve(false); }, 3000);
+    waitingLines.set(line.id, (ok) => { clearTimeout(timer); waitingLines.delete(line.id); resolve(ok); });
+    win.webContents.send('reactions:line', line);
+  });
+}
+
+let reactionsObj = null, reactionsTimer = null, pcLocked = false;
+function reactions() {
+  if (!reactionsObj) {
+    const store = createStore(path.join(app.getPath('userData'), 'reactions.json'));
+    const saved = store.load();
+    reactionsObj = createReactions({
+      engine: createEngine({ saved, level: settings.reactionLevel }),
+      picker: createPicker({ recent: Array.isArray(saved.recent) ? saved.recent : [] }),
+      busyCheck: createBusyCheck({ execFile: require('child_process').execFile, exePath: process.execPath }),
+      ask: askReaction,
+      getSettings: () => settings,
+      getFacts: () => {
+        const facts = memory().facts();
+        return facts.length ? factsSection({ facts, today: todayLocal() }) : '';
+      },
+      getInput: () => ({ idle: powerMonitor.getSystemIdleTime(), locked: pcLocked }),
+      show: showReaction,
+      save: (data) => store.save(data)
+    });
+  }
+  return reactionsObj;
+}
+function startReactions() {
+  if (reactionsTimer) return;
+  powerMonitor.on('lock-screen', () => { pcLocked = true; });
+  powerMonitor.on('unlock-screen', () => { pcLocked = false; });
+  reactionsTimer = setInterval(() => reactions().tick(), 2000);
+}
+function stopReactions() {
+  if (!reactionsTimer) return;
+  clearInterval(reactionsTimer);
+  reactions().store();
+}
+
+ipcMain.handle('reactions:touch', (_e, kind, opening) => reactions().touch(kind === 'drag' ? 'drag' : 'click', opening));
+ipcMain.on('reactions:blocked', (_e, blocked) => reactions().setPageBlocked(blocked));
+ipcMain.on('reactions:shown', (_e, id, ok) => { const answer = waitingLines.get(id); if (answer) answer(ok === true); });
+ipcMain.handle('reactions:sayNow', () => reactions().sayNow());
+ipcMain.handle('reactions:status', () => reactions().status());
+
 // ------------------------------------------------------------------ window IPC
 
 ipcMain.on('window:setExpanded', (_e, open) => {
@@ -1630,6 +1722,15 @@ ipcMain.on('menu:show', () => {
       ]
     }] : []),
     { label: 'Idle animations', type: 'checkbox', checked: settings.idleGestures !== false, click: toggle('idleGestures') },
+    {
+      label: 'Speaks up on her own',
+      submenu: [['Off', 'off'], ['Quiet', 'quiet'], ['Normal', 'normal'], ['Chatty', 'chatty']].map(([label, id]) => ({
+        label,
+        type: 'radio',
+        checked: settings.reactionLevel === id,
+        click: () => { settings.reactionLevel = id; reactions().setLevel(id); saveSettings(); pushSettings(); }
+      }))
+    },
     { label: 'Moods', type: 'checkbox', checked: settings.moods !== false, click: toggle('moods') },
     ...(isHumanoid() ? [   // gestures and clips need a VRM's skeleton; a static model only floats
       { label: 'Play gesture', submenu: gestures.map(([label, id]) => ({ label, click: send('ui:gesture', id) })) },

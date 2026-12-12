@@ -116,22 +116,26 @@ function parseOwnLines(text) {
 
 const poolFor = (event) => (event.kind === 'back' && event.long ? 'long' : event.kind);
 
+// recent: what she said before a restart, as this picker gave it ({ text, own }).
 function createPicker({ random = Math.random, recent = [] } = {}) {
-  let said = recent.filter((t) => typeof t === 'string').slice(-REMEMBER);
-  const note = (text) => { said = said.filter((t) => t !== text).concat(text).slice(-REMEMBER); };
+  let said = recent.map((r) => (typeof r === 'string' ? { text: r, own: false } : r))
+    .filter((r) => r && typeof r.text === 'string').slice(-REMEMBER);
+  const note = (text, own = false) => { said = said.filter((r) => r.text !== text).concat({ text, own }).slice(-REMEMBER); };
+  const saidAt = (text) => said.findIndex((r) => r.text === text);
   return {
     note,                                          // a line from the AI is not to be repeated either
     get recent() { return said.slice(); },
+    get shareable() { return said.filter((r) => !r.own).map((r) => r.text); },   // may be shown to the AI
     pick(pool, own, { workMs = 0 } = {}) {
       const lines = [
         ...BUILT_IN[pool].filter((l) => !(workMs > l.upTo)).map(({ mood, text }) => ({ mood, text, own: false })),
         ...((own && own[pool]) || []).map((text) => ({ text, mood: null, own: true }))
       ];
-      const fresh = lines.filter((l) => !said.includes(l.text));
+      const fresh = lines.filter((l) => saidAt(l.text) < 0);
       // All said lately (a small pool): the one said longest ago.
       const line = fresh.length ? fresh[Math.min(fresh.length - 1, Math.floor(random() * fresh.length))]
-        : lines.reduce((a, b) => (said.indexOf(b.text) < said.indexOf(a.text) ? b : a));
-      note(line.text);
+        : lines.reduce((a, b) => (saidAt(b.text) < saidAt(a.text) ? b : a));
+      note(line.text, line.own);
       return line;
     }
   };

@@ -245,3 +245,14 @@ test('odd saved values count as none', () => {
   assert.equal(r.tick(), null);
   assert.equal(r.engine.snapshot().count, 0);
 });
+
+test('no "welcome back" once you have already talked to her', () => {
+  const r = afternoon();
+  r.away(20 * MIN);
+  assert.equal(r.tick({ idle: 1 }), null);
+  r.c.t += 30000;
+  const lastChatAt = r.c.t - 10000;
+  assert.equal(r.tick({ lastChatAt }), null);
+  r.c.t += 11 * MIN;
+  assert.equal(r.tick({ lastChatAt }), null);
+});

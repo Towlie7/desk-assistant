@@ -72,3 +72,14 @@ test('"two hours" is not said after four', () => {
   assert.equal(said(2 * 3600000), true);
   assert.equal(said(4 * 3600000), false);
 });
+
+test("what may be shown to the AI leaves out the user's own lines, also after a restart", () => {
+  const own = parseOwnLines('drag: Mine.');
+  const p = createPicker({ random: () => 0.999 });
+  assert.equal(p.pick('drag', own).text, 'Mine.');
+  p.note('From the AI.');
+  assert.deepEqual(p.shareable, ['From the AI.']);
+  const q = createPicker({ recent: JSON.parse(JSON.stringify(p.recent)) });
+  assert.deepEqual(q.shareable, ['From the AI.']);
+  assert.notEqual(q.pick('drag', own).text, 'Mine.');
+});

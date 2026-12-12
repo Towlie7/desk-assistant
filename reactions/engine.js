@@ -92,7 +92,11 @@ function createEngine({ now = Date.now, random = Math.random, saved = {}, level 
     if (!rules.max) return null;
     const smallTalk = t - lastChatAt >= CHAT_QUIET;
 
-    if (pending && (t - pending.since >= PATIENCE || (!smallTalk && SMALL.includes(pending.event.kind) && !pending.event.awayMs))) drop();
+    if (pending) {
+      const { event, since } = pending;
+      const greeted = event.awayMs && lastChatAt > since;        // you already talked to her: too late for "welcome back"
+      if (t - since >= PATIENCE || greeted || (!smallTalk && SMALL.includes(event.kind) && !event.awayMs)) drop();
+    }
     if (!pending || awayMs) {
       const event = due(t, awayMs, smallTalk);
       if (event) {
