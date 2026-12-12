@@ -10,6 +10,7 @@ const EVENTS = ['cursor', 'chat:delta', 'settings:changed', 'ui:toggleChat', 'ui
 contextBridge.exposeInMainWorld('api', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (s) => ipcRenderer.invoke('settings:save', s),
+  useMode: (id) => ipcRenderer.invoke('mode:use', id),
   findModel: () => ipcRenderer.invoke('model:find'),
   listAvatars: () => ipcRenderer.invoke('avatars:list'),
   modelLoaded: (info) => ipcRenderer.send('model:loaded', info),

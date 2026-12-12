@@ -2042,6 +2042,14 @@ function sendMessage() {
   submitText(text);
 }
 
+// She switched her mode: a small mark with its name.
+function modeBadge(name) {
+  const badge = document.createElement('span');
+  badge.className = 'noted modebadge';
+  badge.textContent = / mode$/i.test(name) ? name : name + ' mode';
+  return badge;
+}
+
 async function sendNow({ text, el }) {
   el.classList.remove('waiting');
   busy = true;
@@ -2061,6 +2069,7 @@ async function sendNow({ text, el }) {
 
   if (res.error) {
     streamEl.remove();
+    if (res.switched) addMsg('bot', '').append(modeBadge(res.switched));
     addMsg('err', res.error);
     state = 'idle';
     mood.clear();
@@ -2071,6 +2080,7 @@ async function sendNow({ text, el }) {
     const parts = sections.map((s) => ({ mood: moodsOn ? s.mood || guessMood(s.text) : null, text: s.text }));
     const shown = parts.map((s) => s.text).join(' ');
     streamEl.textContent = shown || '...';
+    if (res.switched) streamEl.append(' ', modeBadge(res.switched));
     if (res.noted && res.noted.length) {   // she saved something: a small "noted" mark, the facts on hover
       const badge = document.createElement('span');
       badge.className = 'noted';

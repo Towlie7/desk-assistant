@@ -133,6 +133,8 @@ button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   color: var(--accent); border: 1px solid var(--accent); border-radius: 8px; opacity: 0.85; cursor: default;
 }
 
+.msg .modebadge { text-transform: none; }   /* a name the user may have chosen: as they wrote it */
+
 /* tools (see "tools" in renderer.js): what she did, and the Allow/Deny card before it */
 .msg .toolbadge {
   display: inline-block; margin: 2px 0 0 4px; padding: 0 7px; vertical-align: 1px;
