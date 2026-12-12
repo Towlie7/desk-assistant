@@ -1,6 +1,6 @@
 # Proactive reactions: design
 
-Roadmap feature 6. Status: waiting for the user's approval.
+Roadmap feature 6. Status: approved by the user on 2026-12-11.
 
 ## Why
 
