@@ -2176,7 +2176,7 @@ $('gearBtn').addEventListener('click', () => window.api.openSettings());
 window.api.on('ui:testVoice', (v) => {
   const saved = { n: settings.voiceName, p: settings.voicePitch, r: settings.voiceRate };
   settings.voiceName = v.voiceName; settings.voicePitch = v.voicePitch; settings.voiceRate = v.voiceRate;
-  speak('Hello. This is how I sound. Is this voice okay?');
+  speak("Relativity Theory... it's so romantic. But it's just so tragic too");
   settings.voiceName = saved.n; settings.voicePitch = saved.p; settings.voiceRate = saved.r;
 });
 
